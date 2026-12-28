@@ -1,8 +1,8 @@
 import "dotenv/config";
 
 export const config = {
-  lastfmUsername: process.env.LASTFM_USERNAME ?? "",
-  lastfmApiKey: process.env.LASTFM_API_KEY ?? "",
+  listenbrainzUsername: process.env.LISTENBRAINZ_USERNAME ?? "",
+  listenbrainzUserToken: process.env.LISTENBRAINZ_USER_TOKEN ?? "",
   dbPath: process.env.DB_PATH ?? "./data/scrobbles.db",
   timezone: process.env.TIMEZONE ?? "Australia/Brisbane",
 };
