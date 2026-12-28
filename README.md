@@ -1,14 +1,22 @@
 # Heavy Rotation 🎧
 
-A personal music listening dashboard built on 10+ years of listening history, with two views:
+A personal music listening dashboard built on 10+ years of listening history
 
-- **Beatmap** 🟩 — a GitHub-style heatmap of how many songs you played each day.
-- **Topspin** 📈 — a weekly Top 30 chart with rank movement, streaks, and peak ranks.
+**[🔗 Live site](https://carliehamilton.github.io/heavy-rotation/)**
+
+## Features
+
+| Beatmap 🟩 | Topspin 📈 |
+|---|---
+| ![Beatmap heatmap](public/screenshots/beatmap.png) | ![Topspin weekly chart](public/screenshots/topspin.png) |
+
+- **Beatmap** — a GitHub-style heatmap of how many songs you played each day.
+- **Topspin** — a weekly Top 30 chart with rank movement, streaks, and peak ranks, plus album cover art.
 
 ## Stack 🛠️
 
 - **TypeScript** — import/sync scripts + frontend
-- **ListenBrainz** — incremental Spotify listening history going forward (seeded from a Last.fm JSON export)
+- **ListenBrainz** — captures all my listening data
 - **SQLite** — canonical local archive of raw listens
 - **Svelte + Vite + Tailwind CSS** — static web app
 
