@@ -11,6 +11,9 @@ data/
 dist/
 .vite/
 
+# OS files
+.DS_Store
+
 # Planning docs (kept local for now)
 docs/plan.md
 

@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "sync": "tsx src/scripts/sync.ts",
+    "import": "tsx src/scripts/import.ts",
     "generate": "tsx src/scripts/generate.ts",
     "dev": "vite",
     "build": "vite build",
