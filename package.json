@@ -2,7 +2,7 @@
   "name": "heavy-rotation",
   "version": "0.1.0",
   "private": true,
-  "description": "Personal music listening dashboard built on Last.fm history",
+  "description": "Personal music listening dashboard",
   "type": "module",
   "scripts": {
     "sync": "tsx src/scripts/sync.ts",
