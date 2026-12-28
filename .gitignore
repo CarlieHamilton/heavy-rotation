@@ -4,12 +4,13 @@ node_modules/
 # Environment / secrets
 .env
 
-# Data (raw scrobbles — backed up separately)
+# Data (raw listens — backed up separately)
 data/
 
 # Build output
 dist/
 .vite/
+public/data/
 
 # OS files
 .DS_Store

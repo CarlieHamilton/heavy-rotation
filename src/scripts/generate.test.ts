@@ -1,0 +1,272 @@
+import { describe, it, expect } from "vitest";
+import {
+  formatBrisbaneDate,
+  getMondayKey,
+  addDays,
+  buildCharts,
+  buildDaily,
+  type BuildChartsInput,
+} from "./generate.js";
+
+// ---- date logic ----
+
+describe("getMondayKey", () => {
+  it("maps Monday-morning Brisbane listen to that Monday", () => {
+    // 2026-01-05 01:00 Brisbane = 2026-01-04 15:00 UTC
+    const uts = Math.floor(new Date("2026-01-04T15:00:00Z").getTime() / 1000);
+    expect(getMondayKey(uts)).toBe("2026-01-05");
+  });
+
+  it("maps Saturday Brisbane listen to that week's Monday", () => {
+    // 2026-01-10 10:00 Brisbane = Saturday -> week starting Monday 2026-01-05
+    const uts = Math.floor(new Date("2026-01-10T00:00:00Z").getTime() / 1000);
+    expect(getMondayKey(uts)).toBe("2026-01-05");
+  });
+
+  it("maps Sunday Brisbane listen to that week's Monday (week started 6 days prior)", () => {
+    // 2026-01-11 00:30 Brisbane = Sunday -> week starting Monday 2026-01-05
+    const uts = Math.floor(new Date("2026-01-10T14:30:00Z").getTime() / 1000);
+    expect(getMondayKey(uts)).toBe("2026-01-05");
+  });
+
+  it("pre-midnight Brisbane boundary: 23:59:59 Brisbane still same week", () => {
+    // 2026-01-04T13:59:59Z = 2026-01-04 23:59:59 Brisbane -> week 2025-12-29
+    const uts = Math.floor(new Date("2026-01-04T13:59:59Z").getTime() / 1000);
+    expect(getMondayKey(uts)).toBe("2025-12-29");
+  });
+
+  it("1 second later flips to next week", () => {
+    // 2026-01-04T14:00:00Z = 2026-01-05 00:00:00 Brisbane -> week 2026-01-05
+    const uts = Math.floor(new Date("2026-01-04T14:00:00Z").getTime() / 1000);
+    expect(getMondayKey(uts)).toBe("2026-01-05");
+  });
+});
+
+describe("addDays", () => {
+  it("adds days correctly across month boundaries", () => {
+    expect(addDays("2026-01-28", 5)).toBe("2026-02-02");
+  });
+
+  it("subtracts days correctly", () => {
+    expect(addDays("2026-01-05", -7)).toBe("2025-12-29");
+  });
+});
+
+// ---- buildCharts ----
+
+const mkRow = (
+  listened_at: number,
+  track_name: string,
+  artist_name: string,
+): { listened_at: number; track_name: string; artist_name: string } => ({
+  listened_at,
+  track_name,
+  artist_name,
+});
+
+describe("buildCharts Top 30 cutoff", () => {
+  it("excludes #31 and beyond", () => {
+    const monday = Math.floor(new Date("2026-01-05T00:00:00Z").getTime() / 1000);
+    const rows: BuildChartsInput = [];
+    // 35 tracks with descending play counts so ranks are deterministic
+    for (let i = 1; i <= 35; i++) {
+      // Track 1 gets most plays, Track 35 gets least
+      const plays = 36 - i;
+      for (let j = 0; j < plays; j++) {
+        rows.push(mkRow(monday + i, `Track ${i}`, "Artist"));
+      }
+    }
+    const { weeks } = buildCharts(rows);
+    expect(weeks.length).toBe(1);
+    expect(weeks[0].tracks.length).toBe(30);
+    expect(weeks[0].tracks[0].trackName).toBe("Track 1");
+    expect(weeks[0].tracks[29].trackName).toBe("Track 30");
+    const trackNames = weeks[0].tracks.map((t) => t.trackName);
+    expect(trackNames).not.toContain("Track 31");
+    expect(trackNames).not.toContain("Track 35");
+  });
+
+  it("tracks #31 → #10 as NEW (weeksOnChart: 1)", () => {
+    const wk1 = Math.floor(new Date("2026-01-05T00:00:00Z").getTime() / 1000);
+    const wk2 = Math.floor(new Date("2026-01-12T00:00:00Z").getTime() / 1000);
+
+    // Week 1: Song A is #31 (not in Top 30, so not on chart at all)
+    // Week 2: Song A is #10 (enters Top 30)
+    const rows = [
+      // Week 1: 30 tracks ahead of Song A, plus Song A at #31
+      ...Array.from({ length: 30 }, (_, i) =>
+        mkRow(wk1 + i, `Blocker ${i}`, "Artist"),
+      ),
+      mkRow(wk1 + 30, "Song A", "Artist X"),
+      // Week 2: Song A jumps to #10
+      mkRow(wk2, "Song A", "Artist X"),
+    ];
+
+    const { weeks } = buildCharts(rows);
+    const w2 = weeks.find((w) => w.weekStart === "2026-01-12")!;
+    const songA = w2.tracks.find((t) => t.trackName === "Song A")!;
+    expect(songA.delta).toBe("NEW");
+    expect(songA.weeksOnChart).toBe(1);
+  });
+
+  it("tracks #10 → #31 → #10 as RE-ENTRY (weeksOnChart: 2)", () => {
+    const wk1 = Math.floor(new Date("2026-01-05T00:00:00Z").getTime() / 1000);
+    const wk2 = Math.floor(new Date("2026-01-12T00:00:00Z").getTime() / 1000);
+    const wk3 = Math.floor(new Date("2026-01-19T00:00:00Z").getTime() / 1000);
+
+    const rows = [
+      // Week 1: Song A at #10
+      mkRow(wk1, "Song A", "Artist X"),
+      // Week 2: Song A drops to #31 (off chart)
+      mkRow(wk2, "Song B", "Artist Y"),
+      // Week 3: Song A returns to #10 -> RE-ENTRY
+      mkRow(wk3, "Song A", "Artist X"),
+    ];
+
+    const { weeks } = buildCharts(rows);
+    const w3 = weeks.find((w) => w.weekStart === "2026-01-19")!;
+    const songA = w3.tracks.find((t) => t.trackName === "Song A")!;
+    expect(songA.delta).toBe("RE-ENTRY");
+    expect(songA.weeksOnChart).toBe(2);
+  });
+
+  it("computes ▲ N and ▼ N deltas when tracks swap positions", () => {
+    const wk1 = Math.floor(new Date("2026-01-05T00:00:00Z").getTime() / 1000);
+    const wk2 = Math.floor(new Date("2026-01-12T00:00:00Z").getTime() / 1000);
+
+    const rows = [
+      // Week 1: Song A #1 (3 plays), Song B #2 (2 plays)
+      mkRow(wk1, "Song A", "Artist X"),
+      mkRow(wk1 + 1, "Song A", "Artist X"),
+      mkRow(wk1 + 2, "Song A", "Artist X"),
+      mkRow(wk1 + 3, "Song B", "Artist Y"),
+      mkRow(wk1 + 4, "Song B", "Artist Y"),
+      // Week 2: Song B #1 (3 plays), Song A #2 (2 plays) — swapped
+      mkRow(wk2, "Song B", "Artist Y"),
+      mkRow(wk2 + 1, "Song B", "Artist Y"),
+      mkRow(wk2 + 2, "Song B", "Artist Y"),
+      mkRow(wk2 + 3, "Song A", "Artist X"),
+      mkRow(wk2 + 4, "Song A", "Artist X"),
+    ];
+
+    const { weeks } = buildCharts(rows);
+    const w1 = weeks.find((w) => w.weekStart === "2026-01-05")!;
+    const w2 = weeks.find((w) => w.weekStart === "2026-01-12")!;
+
+    expect(w1.tracks.find((t) => t.trackName === "Song A")?.delta).toBe("NEW");
+    expect(w1.tracks.find((t) => t.trackName === "Song B")?.delta).toBe("NEW");
+    expect(w2.tracks.find((t) => t.trackName === "Song A")?.delta).toBe("▼ 1");
+    expect(w2.tracks.find((t) => t.trackName === "Song B")?.delta).toBe("▲ 1");
+  });
+
+  it("tracks #1 → #2 → #1 reset of consecutiveWeeksAtNo1", () => {
+    const wk1 = Math.floor(new Date("2026-01-05T00:00:00Z").getTime() / 1000);
+    const wk2 = Math.floor(new Date("2026-01-12T00:00:00Z").getTime() / 1000);
+    const wk3 = Math.floor(new Date("2026-01-19T00:00:00Z").getTime() / 1000);
+
+    const rows = [
+      mkRow(wk1, "Song A", "Artist X"),
+      mkRow(wk2, "Song B", "Artist Y"),
+      mkRow(wk3, "Song A", "Artist X"),
+    ];
+
+    const { weeks } = buildCharts(rows);
+    const w1 = weeks.find((w) => w.weekStart === "2026-01-05")!;
+    const w2 = weeks.find((w) => w.weekStart === "2026-01-12")!;
+    const w3 = weeks.find((w) => w.weekStart === "2026-01-19")!;
+
+    expect(w1.tracks.find((t) => t.trackName === "Song A")?.consecutiveWeeksAtNo1).toBe(1);
+    expect(w2.tracks.find((t) => t.trackName === "Song B")?.consecutiveWeeksAtNo1).toBe(1);
+    expect(w3.tracks.find((t) => t.trackName === "Song A")?.consecutiveWeeksAtNo1).toBe(1);
+  });
+
+  it("increments consecutiveWeeksAtNo1 across back-to-back #1 weeks", () => {
+    const wk1 = Math.floor(new Date("2026-01-05T00:00:00Z").getTime() / 1000);
+    const wk2 = Math.floor(new Date("2026-01-12T00:00:00Z").getTime() / 1000);
+
+    const rows = [
+      mkRow(wk1, "Song A", "Artist X"),
+      mkRow(wk2, "Song A", "Artist X"),
+    ];
+
+    const { weeks } = buildCharts(rows);
+    const w2 = weeks.find((w) => w.weekStart === "2026-01-12")!;
+    expect(w2.tracks.find((t) => t.trackName === "Song A")?.consecutiveWeeksAtNo1).toBe(2);
+  });
+
+  it("returns RE-ENTRY (not NEW) across empty-week gaps", () => {
+    const wk2008 = Math.floor(new Date("2008-12-29T00:00:00Z").getTime() / 1000);
+    const wk2018 = Math.floor(new Date("2018-01-01T00:00:00Z").getTime() / 1000);
+
+    const rows = [
+      mkRow(wk2008, "Old Song", "Old Artist"),
+      mkRow(wk2018, "Old Song", "Old Artist"),
+    ];
+
+    const { weeks } = buildCharts(rows);
+    const w2018 = weeks.find((w) => w.weekStart === "2018-01-01")!;
+    expect(w2018.tracks.find((t) => t.trackName === "Old Song")?.delta).toBe("RE-ENTRY");
+  });
+
+  it("breaks ties deterministically alphabetically", () => {
+    const wk = Math.floor(new Date("2026-01-05T00:00:00Z").getTime() / 1000);
+    const rows = [
+      mkRow(wk, "Zebra Track", "Artist A"),
+      mkRow(wk, "Alpha Track", "Artist A"),
+      mkRow(wk, "Mid Track", "Artist A"),
+    ];
+
+    const { weeks } = buildCharts(rows);
+    const names = weeks[0].tracks.map((t) => t.trackName);
+    expect(names).toEqual(["Alpha Track", "Mid Track", "Zebra Track"]);
+    expect(weeks[0].tracks.map((t) => t.rank)).toEqual([1, 2, 3]);
+  });
+
+  it("keeps peakRank at best rank achieved (#1 → #5 still peakRank: 1)", () => {
+    const wk1 = Math.floor(new Date("2026-01-05T00:00:00Z").getTime() / 1000);
+    const wk2 = Math.floor(new Date("2026-01-12T00:00:00Z").getTime() / 1000);
+
+    const rows = [
+      mkRow(wk1, "Song A", "Artist X"),
+      mkRow(wk2, "Song B", "Artist Y"),
+      // Week 2: Song A drops to #5 (needs 4 other tracks ahead)
+      ...Array.from({ length: 4 }, (_, i) => mkRow(wk2 + i, `Blocker ${i}`, "Artist")),
+      mkRow(wk2 + 4, "Song A", "Artist X"),
+    ];
+
+    const { weeks } = buildCharts(rows);
+    const w2 = weeks.find((w) => w.weekStart === "2026-01-12")!;
+    const songA = w2.tracks.find((t) => t.trackName === "Song A")!;
+    expect(songA.peakRank).toBe(1);
+    expect(songA.weeksOnChart).toBe(2);
+  });
+
+  it("MAX_WEEKS = 52 truncation keeps latest 52 weeks", () => {
+    const base = Math.floor(new Date("2005-01-03T00:00:00Z").getTime() / 1000);
+    const rows: BuildChartsInput = [];
+    // 60 weeks of one track each
+    for (let i = 0; i < 60; i++) {
+      const wkTs = base + i * 7 * 24 * 60 * 60;
+      rows.push(mkRow(wkTs, `Song ${i}`, "Artist"));
+    }
+
+    const { weeks } = buildCharts(rows);
+    expect(weeks.length).toBe(52);
+    // 60 weeks -> keep latest 52 -> skip first 8 -> week 8 = 2005-02-28
+    expect(weeks[0].weekStart).toBe("2005-02-28");
+  });
+
+  it("empty inputs return empty results", () => {
+    expect(buildCharts([]).weeks).toEqual([]);
+    expect(buildDaily([])).toEqual({});
+  });
+});
+
+describe("buildDaily", () => {
+  it("groups by Brisbane date and year", () => {
+    // 2026-01-05 01:00 Brisbane
+    const ts = Math.floor(new Date("2026-01-04T15:00:00Z").getTime() / 1000);
+    const daily = buildDaily([mkRow(ts, "Song", "Artist")]);
+    expect(daily["2026"]["2026-01-05"]).toBe(1);
+  });
+});

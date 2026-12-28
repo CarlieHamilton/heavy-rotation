@@ -24,19 +24,22 @@ src/
   db.ts               # canonical SQLite schema (listens table + dedupe index)
   importers/lastfm-json.ts   # one-time Last.fm JSON -> SQLite importer
   scripts/import.ts           # `npm run import` entrypoint
+  scripts/sync.ts             # `npm run sync` — incremental ListenBrainz sync
+  scripts/generate.ts         # `npm run generate` — daily.json + charts.json
 ```
 
 ## Environment (`.env`)
 - `LISTENBRAINZ_USERNAME=` (your ListenBrainz username)
 - `LISTENBRAINZ_USER_TOKEN=` (optional, only for submitting/importing listens)
-- `DB_PATH=./data/scrobbles.db`
+- `DB_PATH=./data/listens.db`
 - `TIMEZONE=Australia/Brisbane`
 
 ## Scripts
 - `npm run import` — seed `data/lastfm-export-20261228.json` into SQLite
 - `npm run typecheck` — `tsc --noEmit`
-- `npm run sync` — (coming) incremental ListenBrainz sync
-- `npm run generate` — (coming) `daily.json` + `charts.json` generators
+- `npm run test` — `vitest run` 
+- `npm run sync` — incremental ListenBrainz sync (`npm run sync`)
+- `npm run generate` — `daily.json` + `charts.json` generators (`npm run generate`)
 
 ## Conventions
 - Source-agnostic canonical schema in `listens` table: `listened_at`, `track_name`, `artist_name`, `album_name`, `track_mbid`, `artist_mbid`, `release_mbid`, `source`
