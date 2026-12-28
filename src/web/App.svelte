@@ -25,8 +25,8 @@
       loading = true;
       error = null;
       const [dailyRes, chartsRes] = await Promise.all([
-        fetch("/data/daily.json"),
-        fetch("/data/charts.json"),
+        fetch(`${import.meta.env.BASE_URL}data/daily.json`),
+        fetch(`${import.meta.env.BASE_URL}data/charts.json`),
       ]);
       if (!dailyRes.ok || !chartsRes.ok) {
         throw new Error("Failed to load data — run `npm run generate` first");

@@ -1,0 +1,76 @@
+name: Sync, Generate & Deploy
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout frontend repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Set up SSH deploy key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.BACKEND_DEPLOY_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Pull data from backend repo
+        run: |
+          rm -rf /tmp/backend
+          git clone git@github.com:CarlieHamilton/heavy-rotation-backend.git /tmp/backend
+          mkdir -p data
+          cp /tmp/backend/data/listens.db data/listens.db
+          cp /tmp/backend/data/cover-cache.json data/cover-cache.json
+
+      - name: Sync ListenBrainz
+        env:
+          LISTENBRAINZ_USERNAME: ${{ secrets.LISTENBRAINZ_USERNAME }}
+          LISTENBRAINZ_USER_TOKEN: ${{ secrets.LISTENBRAINZ_USER_TOKEN }}
+          DB_PATH: ./data/listens.db
+        run: npm run sync
+
+      - name: Generate charts
+        env:
+          DB_PATH: ./data/listens.db
+          TIMEZONE: Australia/Brisbane
+        run: npm run generate
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v4
+
+      - name: Push updated data to backend repo
+        run: |
+          rm -rf /tmp/backend-push
+          git clone git@github.com:CarlieHamilton/heavy-rotation-backend.git /tmp/backend-push
+          cp data/listens.db /tmp/backend-push/data/listens.db
+          cp data/cover-cache.json /tmp/backend-push/data/cover-cache.json
+          cd /tmp/backend-push
+          git -c user.name="github-actions" -c user.email="github-actions@github.com" \
+            commit -am "Update listens.db and cover-cache [skip ci]" || true
+          git push origin main
