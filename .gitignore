@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Environment / secrets
+.env
+
+# Data (raw scrobbles — backed up separately)
+data/
+
+# Build output
+dist/
+.vite/
+
+# Planning docs (kept local for now)
+docs/plan.md
+
