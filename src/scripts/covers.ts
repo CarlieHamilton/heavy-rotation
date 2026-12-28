@@ -129,14 +129,17 @@ async function lookupItunes(
 
   if (matches.length === 0) return null;
 
-  let best = matches[0];
+  let best: { r: (typeof matches)[number]["r"]; i: number } | null = null;
   if (albumName) {
     const exact = matches.find(({ r }) => normalizeName(r.collectionName ?? "") === normalizeName(albumName));
     const partial = exact ?? matches.find(({ r }) => nameMatches(r.collectionName, albumName));
     if (partial) best = partial;
+    else return null; // known album but no collection match → avoid wrong cover
+  } else {
+    best = matches[0];
   }
 
-  const artwork = best.r.artworkUrl100;
+  const artwork = best!.r.artworkUrl100;
   if (!artwork) return null;
   return artwork.replace(/100x100/, "500x500");
 }
@@ -167,7 +170,9 @@ export async function resolveAllCovers(
           source = url ? "caa" : null;
         }
       } else {
-        const cacheKey = `itunes:${track.artistName.toLowerCase()}|||${track.trackName.toLowerCase()}`;
+        const cacheKey = track.albumName
+          ? `itunes:${track.artistName.toLowerCase()}|||${track.trackName.toLowerCase()}|||${track.albumName.toLowerCase()}`
+          : `itunes:${track.artistName.toLowerCase()}|||${track.trackName.toLowerCase()}`;
         if (cacheKey in cache && !opts.refreshItunes) {
           url = cache[cacheKey].url;
           source = url ? "itunes" : null;

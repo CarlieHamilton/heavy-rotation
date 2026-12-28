@@ -44,6 +44,7 @@ type WeekPlay = {
   albumName: string | null;
   releaseMbid: string | null;
   plays: number;
+  albumCounts: Map<string, { albumName: string | null; releaseMbid: string | null; count: number }>;
 };
 
 type RankedTrack = {
@@ -104,9 +105,26 @@ export function buildCharts(
     const trackKey = keyOf(row.track_name, row.artist_name);
     const combinedKey = `${weekKey}|||${trackKey}`;
     const existing = weekPlays.get(combinedKey);
+    const albumKey = `${row.album_name ?? ""}|||${row.release_mbid ?? ""}`;
     if (existing) {
       existing.plays++;
+      const entry = existing.albumCounts.get(albumKey);
+      if (entry) {
+        entry.count++;
+      } else {
+        existing.albumCounts.set(albumKey, {
+          albumName: row.album_name,
+          releaseMbid: row.release_mbid,
+          count: 1,
+        });
+      }
     } else {
+      const albumCounts = new Map();
+      albumCounts.set(albumKey, {
+        albumName: row.album_name,
+        releaseMbid: row.release_mbid,
+        count: 1,
+      });
       weekPlays.set(combinedKey, {
         weekKey,
         trackKey,
@@ -115,7 +133,22 @@ export function buildCharts(
         albumName: row.album_name,
         releaseMbid: row.release_mbid,
         plays: 1,
+        albumCounts,
       });
+    }
+  }
+
+  // Resolve most-frequent album/release_mbid per (week, track)
+  for (const play of weekPlays.values()) {
+    let best: { albumName: string | null; releaseMbid: string | null; count: number } | null = null;
+    for (const entry of play.albumCounts.values()) {
+      if (!best || entry.count > best.count) {
+        best = entry;
+      }
+    }
+    if (best) {
+      play.albumName = best.albumName;
+      play.releaseMbid = best.releaseMbid;
     }
   }
 
