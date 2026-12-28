@@ -58,10 +58,13 @@ const mkRow = (
   listened_at: number,
   track_name: string,
   artist_name: string,
-): { listened_at: number; track_name: string; artist_name: string } => ({
+): BuildChartsInput[number] => ({
   listened_at,
   track_name,
   artist_name,
+  album_name: null,
+  release_mbid: null,
+  track_mbid: null,
 });
 
 describe("buildCharts Top 30 cutoff", () => {

@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.js";
 import { openDb } from "../db.js";
+import { loadCache, resolveAllCovers, saveCache } from "./covers.js";
 
 const OUT_DIR = join(process.cwd(), "public", "data");
 const TOP_N = 30;
@@ -40,12 +41,17 @@ type WeekPlay = {
   trackKey: string;
   trackName: string;
   artistName: string;
+  albumName: string | null;
+  releaseMbid: string | null;
   plays: number;
 };
 
 type RankedTrack = {
   trackName: string;
   artistName: string;
+  albumName: string | null;
+  releaseMbid: string | null;
+  coverUrl: string | null;
   plays: number;
   rank: number;
 };
@@ -61,6 +67,9 @@ type ChartTrack = {
   plays: number;
   trackName: string;
   artistName: string;
+  albumName: string | null;
+  releaseMbid: string | null;
+  coverUrl: string | null;
   delta: string;
   weeksOnChart: number;
   consecutiveWeeksAtNo1: number;
@@ -77,6 +86,9 @@ export type BuildChartsInput = {
   listened_at: number;
   track_name: string;
   artist_name: string;
+  album_name: string | null;
+  release_mbid: string | null;
+  track_mbid: string | null;
 }[];
 
 export function buildCharts(
@@ -98,6 +110,8 @@ export function buildCharts(
         trackKey,
         trackName: row.track_name,
         artistName: row.artist_name,
+        albumName: row.album_name,
+        releaseMbid: row.release_mbid,
         plays: 1,
       });
     }
@@ -131,6 +145,9 @@ export function buildCharts(
       .map((t, i) => ({
         trackName: t.trackName,
         artistName: t.artistName,
+        albumName: t.albumName,
+        releaseMbid: t.releaseMbid,
+        coverUrl: null,
         plays: t.plays,
         rank: i + 1,
       }));
@@ -193,6 +210,9 @@ export function buildCharts(
         plays: t.plays,
         trackName: t.trackName,
         artistName: t.artistName,
+        albumName: t.albumName,
+        releaseMbid: t.releaseMbid,
+        coverUrl: t.coverUrl,
         delta,
         weeksOnChart: state.weeksOnChart,
         consecutiveWeeksAtNo1: state.consecutiveWeeksAtNo1,
@@ -225,14 +245,14 @@ export function buildDaily(
   return dailyByYear;
 }
 
-export function generate(): void {
+export async function generate(): Promise<void> {
   const db = openDb(config.dbPath);
   try {
     const rows = db
       .prepare(
-        "SELECT listened_at, track_name, artist_name FROM listens ORDER BY listened_at ASC",
+        "SELECT listened_at, track_name, artist_name, album_name, release_mbid, track_mbid FROM listens ORDER BY listened_at ASC",
       )
-      .all() as { listened_at: number; track_name: string; artist_name: string }[];
+      .all() as BuildChartsInput;
 
     if (rows.length === 0) {
       console.log("No listens to generate from.");
@@ -242,6 +262,20 @@ export function generate(): void {
     const daily = buildDaily(rows);
     const charts = buildCharts(rows);
 
+    // Resolve album covers for unique tracks across all chart weeks
+    const cache = loadCache();
+    const coverMap = await resolveAllCovers(
+      charts.weeks.flatMap((w) => w.tracks),
+      cache,
+    );
+    for (const week of charts.weeks) {
+      for (const track of week.tracks) {
+        const key = `${track.trackName.toLowerCase()}|||${track.artistName.toLowerCase()}`;
+        track.coverUrl = coverMap.get(key) ?? null;
+      }
+    }
+    saveCache(cache);
+
     mkdirSync(OUT_DIR, { recursive: true });
 
     writeFileSync(join(OUT_DIR, "daily.json"), JSON.stringify(daily, null, 2));
@@ -250,8 +284,11 @@ export function generate(): void {
       JSON.stringify(charts, null, 2),
     );
 
+    const coverCount = charts.weeks
+      .flatMap((w) => w.tracks)
+      .filter((t) => t.coverUrl).length;
     console.log(
-      `Generated daily.json (${Object.keys(daily).length} years) and charts.json (${charts.weeks.length} weeks, Top ${TOP_N} per week) in ${OUT_DIR}`,
+      `Generated daily.json (${Object.keys(daily).length} years) and charts.json (${charts.weeks.length} weeks, Top ${TOP_N} per week, ${coverCount} covers) in ${OUT_DIR}`,
     );
   } finally {
     db.close();
@@ -259,5 +296,6 @@ export function generate(): void {
 }
 
 if (import.meta.main) {
-  generate();
+  await generate();
+  process.exit(0);
 }

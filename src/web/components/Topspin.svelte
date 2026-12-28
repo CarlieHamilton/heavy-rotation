@@ -73,6 +73,7 @@
         <thead>
           <tr class="border-b border-zinc-800">
             <th class="w-8 text-zinc-500 text-xs uppercase tracking-wider pb-2">#</th>
+            <th class="w-12 text-zinc-500 text-xs uppercase tracking-wider pb-2">Cover</th>
             <th class="w-16 text-zinc-500 text-xs uppercase tracking-wider pb-2">Move</th>
             <th class="text-zinc-500 text-xs uppercase tracking-wider pb-2">Track</th>
             <th class="w-20 text-zinc-500 text-xs uppercase tracking-wider pb-2 text-right">Plays</th>
@@ -87,6 +88,19 @@
                   <span class="font-bold">{track.rank}</span>
                 {:else}
                   {track.rank}
+                {/if}
+              </td>
+              <td class="py-2 px-2">
+                {#if track.coverUrl}
+                  <img
+                    src={track.coverUrl}
+                    alt=""
+                    class="w-8 h-8 rounded object-cover border border-zinc-700 bg-zinc-800"
+                  />
+                {:else}
+                  <div class="w-8 h-8 rounded bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-500 text-xs">
+                    ♪
+                  </div>
                 {/if}
               </td>
               <td class="py-2">

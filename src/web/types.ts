@@ -5,6 +5,8 @@ export interface ChartTrack {
   plays: number;
   trackName: string;
   artistName: string;
+  albumName?: string;
+  coverUrl?: string;
   delta: string;
   weeksOnChart: number;
   consecutiveWeeksAtNo1: number;

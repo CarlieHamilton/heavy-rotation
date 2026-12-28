@@ -105,7 +105,7 @@
   <footer class="border-t border-zinc-800/50 bg-zinc-900/80 mt-auto py-4">
     <div class="max-w-6xl mx-auto px-4 sm:px-6">
       <p class="text-zinc-500 text-xs text-center">
-        Listening data bucketed in Australia/Brisbane time · Generated data only — raw history kept private
+        Carlie's awesome music stats
       </p>
     </div>
   </footer>
