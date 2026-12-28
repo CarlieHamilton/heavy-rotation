@@ -69,66 +69,70 @@
 
   {#if currentWeek && currentWeek.tracks.length > 0}
     <div class="bg-zinc-900/70 border border-zinc-800 rounded-2xl overflow-x-auto">
-      <table class="w-full text-left border-collapse">
+      <div class="min-w-full">
+        <table class="w-full text-left border-collapse">
         <thead>
           <tr class="border-b border-zinc-800">
-            <th class="w-8 text-zinc-500 text-xs uppercase tracking-wider pb-2">#</th>
-            <th class="w-12 text-zinc-500 text-xs uppercase tracking-wider pb-2">Cover</th>
-            <th class="w-16 text-zinc-500 text-xs uppercase tracking-wider pb-2">Move</th>
-            <th class="text-zinc-500 text-xs uppercase tracking-wider pb-2">Track</th>
-            <th class="w-20 text-zinc-500 text-xs uppercase tracking-wider pb-2 text-right">Plays</th>
-            <th class="w-40 text-zinc-500 text-xs uppercase tracking-wider pb-2">Chart Info</th>
+            <th class="w-32 text-zinc-500 text-xs uppercase tracking-wider py-4 px-4 text-center">#</th>
+            <th class="w-20 text-zinc-500 text-xs uppercase tracking-wider py-4 px-4 text-center">Cover</th>
+            <th class="text-zinc-500 text-xs uppercase tracking-wider py-4 px-4">Track</th>
+            <th class="w-16 text-zinc-500 text-xs uppercase tracking-wider py-4 px-4 text-right">Plays</th>
+            <th class="w-44 text-zinc-500 text-xs uppercase tracking-wider py-4 px-4">Chart Info</th>
           </tr>
         </thead>
         <tbody>
           {#each currentWeek.tracks as track}
             <tr class={rowClass(track.rank)}>
-              <td class="py-2 font-mono tabular-nums text-zinc-100">
-                {#if track.rank <= 3}
-                  <span class="font-bold">{track.rank}</span>
-                {:else}
-                  {track.rank}
-                {/if}
-              </td>
-              <td class="py-2 px-2">
-                {#if track.coverUrl}
-                  <img
-                    src={track.coverUrl}
-                    alt=""
-                    class="w-8 h-8 rounded object-cover border border-zinc-700 bg-zinc-800"
-                  />
-                {:else}
-                  <div class="w-8 h-8 rounded bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-500 text-xs">
-                    ♪
+              <td class="py-4 px-4 font-mono tabular-nums text-zinc-100 text-center">
+                <div class="flex flex-col items-center gap-1">
+                  <div class="font-bold">{track.rank}</div>
+                  <div class="flex items-center justify-center w-full">
+                    <span class="px-2 py-0.5 rounded whitespace-nowrap text-[10px] font-medium border {deltaBadgeClass(track.delta)}">
+                      {track.delta}
+                    </span>
                   </div>
-                {/if}
+                </div>
               </td>
-              <td class="py-2">
-                <span class="px-2 py-0.5 rounded text-[10px] font-medium border {deltaBadgeClass(track.delta)}">
-                  {track.delta}
-                </span>
+              <td class="py-4 px-2 text-center align-middle">
+                <div class="flex items-center justify-center">
+                  {#if track.coverUrl}
+                    <img
+                      src={track.coverUrl}
+                      alt=""
+                      class="w-16 h-16 rounded object-cover border border-zinc-700 bg-zinc-800"
+                    />
+                  {:else}
+                    <div class="w-16 h-16 rounded bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-500 text-base">
+                      ♪
+                    </div>
+                  {/if}
+                </div>
               </td>
-              <td class="py-2">
+              <td class="py-4 px-4">
                 <div class="text-zinc-100 font-medium">{track.trackName}</div>
                 <div class="text-sm text-zinc-400">{track.artistName}</div>
-              </td>
-              <td class="py-2 font-mono tabular-nums text-zinc-100 text-right">{track.plays}</td>
-              <td class="py-2 text-sm">
-                {#if track.rank === 1}
-                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border-amber-500/30 text-[10px] font-medium">
-                    #1 · {track.consecutiveWeeksAtNo1} {wkLabel(track.consecutiveWeeksAtNo1)}
-                  </span>
+                {#if track.albumName}
+                  <div class="text-xs text-zinc-500">{track.albumName}</div>
                 {/if}
-                <div class="mt-1 flex items-center gap-2 text-zinc-500 text-[10px]">
+              </td>
+              <td class="py-4 px-4 font-mono tabular-nums text-zinc-100 text-right border-l border-zinc-800/50">{track.plays}</td>
+              <td class="py-4 px-4 text-sm border-l border-zinc-800/50">
+                <div class="flex items-center gap-2 text-zinc-500 text-[10px] whitespace-nowrap">
                   <span>Peak #{track.peakRank}</span>
                   <span>·</span>
                   <span>{track.weeksOnChart} {wkLabel(track.weeksOnChart)}</span>
                 </div>
+                {#if track.rank === 1}
+                  <span class="block mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border-amber-500/30 text-[10px] font-medium">
+                    #1 · {track.consecutiveWeeksAtNo1} {wkLabel(track.consecutiveWeeksAtNo1)}
+                  </span>
+                {/if}
               </td>
             </tr>
           {/each}
         </tbody>
       </table>
+      </div>
     </div>
   {:else}
     <div class="bg-zinc-900/70 border border-zinc-800 rounded-2xl p-8 text-center">
