@@ -7,6 +7,7 @@ export interface ChartTrack {
   artistName: string;
   albumName?: string;
   coverUrl?: string;
+  coverSource?: "caa" | "itunes" | "override" | null;
   delta: string;
   weeksOnChart: number;
   consecutiveWeeksAtNo1: number;

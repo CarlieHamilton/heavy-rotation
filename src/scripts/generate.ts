@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.js";
 import { openDb } from "../db.js";
-import { loadCache, resolveAllCovers, saveCache } from "./covers.js";
+import { loadCache, resolveAllCovers, saveCache, loadOverrides, applyOverrides } from "./covers.js";
 
 const OUT_DIR = join(process.cwd(), "public", "data");
 const TOP_N = 30;
@@ -52,6 +52,7 @@ type RankedTrack = {
   albumName: string | null;
   releaseMbid: string | null;
   coverUrl: string | null;
+  coverSource: "caa" | "itunes" | "override" | null;
   plays: number;
   rank: number;
 };
@@ -70,6 +71,7 @@ type ChartTrack = {
   albumName: string | null;
   releaseMbid: string | null;
   coverUrl: string | null;
+  coverSource: "caa" | "itunes" | "override" | null;
   delta: string;
   weeksOnChart: number;
   consecutiveWeeksAtNo1: number;
@@ -148,6 +150,7 @@ export function buildCharts(
         albumName: t.albumName,
         releaseMbid: t.releaseMbid,
         coverUrl: null,
+        coverSource: null,
         plays: t.plays,
         rank: i + 1,
       }));
@@ -213,6 +216,7 @@ export function buildCharts(
         albumName: t.albumName,
         releaseMbid: t.releaseMbid,
         coverUrl: t.coverUrl,
+        coverSource: t.coverSource,
         delta,
         weeksOnChart: state.weeksOnChart,
         consecutiveWeeksAtNo1: state.consecutiveWeeksAtNo1,
@@ -245,7 +249,7 @@ export function buildDaily(
   return dailyByYear;
 }
 
-export async function generate(): Promise<void> {
+export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<void> {
   const db = openDb(config.dbPath);
   try {
     const rows = db
@@ -267,11 +271,15 @@ export async function generate(): Promise<void> {
     const coverMap = await resolveAllCovers(
       charts.weeks.flatMap((w) => w.tracks),
       cache,
+      { refreshItunes: opts.refreshCovers },
     );
+    applyOverrides(coverMap, loadOverrides());
     for (const week of charts.weeks) {
       for (const track of week.tracks) {
         const key = `${track.trackName.toLowerCase()}|||${track.artistName.toLowerCase()}`;
-        track.coverUrl = coverMap.get(key) ?? null;
+        const resolved = coverMap.get(key);
+        track.coverUrl = resolved?.url ?? null;
+        track.coverSource = resolved?.source ?? null;
       }
     }
     saveCache(cache);
@@ -284,18 +292,27 @@ export async function generate(): Promise<void> {
       JSON.stringify(charts, null, 2),
     );
 
-    const coverCount = charts.weeks
-      .flatMap((w) => w.tracks)
-      .filter((t) => t.coverUrl).length;
+    const allChartTracks = charts.weeks.flatMap((w) => w.tracks);
+    const coverCount = allChartTracks.filter((t) => t.coverUrl).length;
+    const sourceCounts = allChartTracks.reduce(
+      (acc, t) => {
+        const s = t.coverSource ?? "none";
+        acc[s] = (acc[s] ?? 0) + 1;
+        return acc;
+      },
+      {} as Record<string, number>,
+    );
     console.log(
       `Generated daily.json (${Object.keys(daily).length} years) and charts.json (${charts.weeks.length} weeks, Top ${TOP_N} per week, ${coverCount} covers) in ${OUT_DIR}`,
     );
+    console.log(`  cover sources: ${JSON.stringify(sourceCounts)}`);
   } finally {
     db.close();
   }
 }
 
 if (import.meta.main) {
-  await generate();
+  const refreshCovers = process.argv.includes("--refresh-covers");
+  await generate({ refreshCovers });
   process.exit(0);
 }

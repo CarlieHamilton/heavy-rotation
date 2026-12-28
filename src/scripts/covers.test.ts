@@ -3,6 +3,7 @@ import {
   loadCache,
   saveCache,
   resolveAllCovers,
+  applyOverrides,
   type CoverLookupInput,
 } from "./covers.js";
 
@@ -54,7 +55,8 @@ describe("resolveAllCovers", () => {
     const tracks = [{ ...baseTrack }];
     const result = await resolveAllCovers(tracks, cache);
 
-    expect(result.get("song a|||artist x")).toBe("https://example.com/cached.jpg");
+    expect(result.get("song a|||artist x")?.url).toBe("https://example.com/cached.jpg");
+    expect(result.get("song a|||artist x")?.source).toBe("itunes");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -69,9 +71,10 @@ describe("resolveAllCovers", () => {
     const tracks = [{ ...baseTrack, releaseMbid: "mbid-123" }];
     const result = await resolveAllCovers(tracks, {});
 
-    expect(result.get("song a|||artist x")).toBe(
+    expect(result.get("song a|||artist x")?.url).toBe(
       "https://coverartarchive.org/release/mbid-123/front-500",
     );
+    expect(result.get("song a|||artist x")?.source).toBe("caa");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -86,16 +89,40 @@ describe("resolveAllCovers", () => {
     const tracks = [{ ...baseTrack, releaseMbid: "mbid-missing" }];
     const result = await resolveAllCovers(tracks, {});
 
-    expect(result.get("song a|||artist x")).toBeNull();
+    expect(result.get("song a|||artist x")?.url).toBeNull();
+    expect(result.get("song a|||artist x")?.source).toBeNull();
   });
 
-  it("iTunes fallback returns artwork URL", async () => {
+  it("iTunes fallback returns artwork URL when track+artist match", async () => {
     const fetchMock = vi.fn(async () => ({
       status: 200,
       ok: true,
       headers: new Headers(),
       json: async () => ({
-        results: [{ artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/100x100.jpg" }],
+        results: [
+          { trackName: "Different Song", artistName: "Other Artist", artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/other/100x100.jpg" },
+          { trackName: "Song A", artistName: "Artist X", collectionName: "Album Y", artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/100x100.jpg" },
+        ],
+      }),
+    } as unknown as Response));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const tracks = [{ ...baseTrack, albumName: "Album Y" }];
+    const result = await resolveAllCovers(tracks, {});
+
+    expect(result.get("song a|||artist x")?.url).toBe(
+      "https://is1-ssl.mzstatic.com/image/thumb/500x500.jpg",
+    );
+    expect(result.get("song a|||artist x")?.source).toBe("itunes");
+  });
+
+  it("iTunes fallback returns null when no matching track", async () => {
+    const fetchMock = vi.fn(async () => ({
+      status: 200,
+      ok: true,
+      headers: new Headers(),
+      json: async () => ({
+        results: [{ trackName: "Totally Different", artistName: "Nobody", artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/100x100.jpg" }],
       }),
     } as unknown as Response));
     vi.stubGlobal("fetch", fetchMock);
@@ -103,8 +130,29 @@ describe("resolveAllCovers", () => {
     const tracks = [{ ...baseTrack }];
     const result = await resolveAllCovers(tracks, {});
 
-    expect(result.get("song a|||artist x")).toBe(
-      "https://is1-ssl.mzstatic.com/image/thumb/500x500.jpg",
+    expect(result.get("song a|||artist x")?.url).toBeNull();
+    expect(result.get("song a|||artist x")?.source).toBeNull();
+  });
+
+  it("iTunes fallback prefers the matching album when multiple results", async () => {
+    const fetchMock = vi.fn(async () => ({
+      status: 200,
+      ok: true,
+      headers: new Headers(),
+      json: async () => ({
+        results: [
+          { trackName: "Song A", artistName: "Artist X", collectionName: "Wrong Album", artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/wrong/100x100.jpg" },
+          { trackName: "Song A", artistName: "Artist X", collectionName: "Album Y", artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/right/100x100.jpg" },
+        ],
+      }),
+    } as unknown as Response));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const tracks = [{ ...baseTrack, albumName: "Album Y" }];
+    const result = await resolveAllCovers(tracks, {});
+
+    expect(result.get("song a|||artist x")?.url).toBe(
+      "https://is1-ssl.mzstatic.com/image/thumb/right/500x500.jpg",
     );
   });
 
@@ -120,7 +168,8 @@ describe("resolveAllCovers", () => {
     const tracks = [{ ...baseTrack }];
     const result = await resolveAllCovers(tracks, {});
 
-    expect(result.get("song a|||artist x")).toBeNull();
+    expect(result.get("song a|||artist x")?.url).toBeNull();
+    expect(result.get("song a|||artist x")?.source).toBeNull();
   });
 
   it("dedupes duplicate tracks resolving once", async () => {

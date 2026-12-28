@@ -2,10 +2,18 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const COVER_CACHE_PATH = join(process.cwd(), "data", "cover-cache.json");
+const COVER_OVERRIDES_PATH = join(process.cwd(), "data", "cover-overrides.json");
 const CAA_BASE = "https://coverartarchive.org";
 const ITUNES_BASE = "https://itunes.apple.com/search";
 const MIN_INTERVAL_MS = 1000;
 const FETCH_TIMEOUT_MS = 15000;
+
+export type CoverSource = "caa" | "itunes" | "override" | null;
+
+export interface CoverResolution {
+  url: string | null;
+  source: CoverSource;
+}
 
 type CoverCache = Record<string, { url: string | null; fetchedAt: number }>;
 
@@ -76,54 +84,126 @@ async function lookupCaa(releaseMbid: string): Promise<string | null> {
   return url;
 }
 
-async function lookupItunes(artistName: string, trackName: string): Promise<string | null> {
+function normalizeName(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/** Loose but conservative match: equal, or one contains the other (min length 4). */
+function nameMatches(candidate: string | undefined, target: string): boolean {
+  if (!candidate) return false;
+  const a = normalizeName(candidate);
+  const b = normalizeName(target);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const shorter = a.length < b.length ? a : b;
+  return (a.includes(b) || b.includes(a)) && shorter.length >= 4;
+}
+
+/**
+ * iTunes fallback: search songs (not albums) and keep only results whose track
+ * AND artist match, preferring the result whose album matches the known
+ * albumName. Takes that track's album artwork. Returns null if nothing matches,
+ * so we never attach a confidently-wrong cover.
+ */
+async function lookupItunes(
+  artistName: string,
+  trackName: string,
+  albumName: string | null,
+): Promise<string | null> {
   const term = encodeURIComponent(`${artistName} ${trackName}`);
-  const url = `${ITUNES_BASE}?term=${term}&entity=album&limit=1`;
+  const url = `${ITUNES_BASE}?term=${term}&entity=song&limit=10`;
   const res = await fetchWithRetry(url);
   if (!res.ok) return null;
-  const data = (await res.json()) as { results?: Array<{ artworkUrl100?: string }> };
-  const artwork = data.results?.[0]?.artworkUrl100;
+  const data = (await res.json()) as {
+    results?: Array<{
+      trackName?: string;
+      artistName?: string;
+      collectionName?: string;
+      artworkUrl100?: string;
+    }>;
+  };
+
+  const matches = (data.results ?? [])
+    .map((r, i) => ({ r, i }))
+    .filter(({ r }) => nameMatches(r.artistName, artistName) && nameMatches(r.trackName, trackName));
+
+  if (matches.length === 0) return null;
+
+  let best = matches[0];
+  if (albumName) {
+    const exact = matches.find(({ r }) => normalizeName(r.collectionName ?? "") === normalizeName(albumName));
+    const partial = exact ?? matches.find(({ r }) => nameMatches(r.collectionName, albumName));
+    if (partial) best = partial;
+  }
+
+  const artwork = best.r.artworkUrl100;
   if (!artwork) return null;
-  return artwork.replace(/100x100\b/, "500x500");
+  return artwork.replace(/100x100/, "500x500");
 }
 
 export async function resolveAllCovers(
   tracks: Array<CoverLookupInput & { coverUrl: string | null }>,
   cache: CoverCache,
-): Promise<Map<string, string | null>> {
-  const resolved = new Map<string, string | null>();
+  opts: { refreshItunes?: boolean } = {},
+): Promise<Map<string, CoverResolution>> {
+  const resolved = new Map<string, CoverResolution>();
 
   for (const track of tracks) {
     const key = `${track.trackName.toLowerCase()}|||${track.artistName.toLowerCase()}`;
     if (resolved.has(key)) continue;
 
     let url: string | null = null;
+    let source: CoverSource = null;
 
     try {
       if (track.releaseMbid) {
-      const cacheKey = `caa:${track.releaseMbid}`;
-      if (cacheKey in cache) {
-        url = cache[cacheKey].url;
+        const cacheKey = `caa:${track.releaseMbid}`;
+        if (cacheKey in cache && !opts.refreshItunes) {
+          url = cache[cacheKey].url;
+          source = url ? "caa" : null;
+        } else {
+          url = await lookupCaa(track.releaseMbid);
+          cache[cacheKey] = { url, fetchedAt: Date.now() };
+          source = url ? "caa" : null;
+        }
       } else {
-        url = await lookupCaa(track.releaseMbid);
-        cache[cacheKey] = { url, fetchedAt: Date.now() };
+        const cacheKey = `itunes:${track.artistName.toLowerCase()}|||${track.trackName.toLowerCase()}`;
+        if (cacheKey in cache && !opts.refreshItunes) {
+          url = cache[cacheKey].url;
+          source = url ? "itunes" : null;
+        } else {
+          url = await lookupItunes(track.artistName, track.trackName, track.albumName);
+          cache[cacheKey] = { url, fetchedAt: Date.now() };
+          source = url ? "itunes" : null;
+        }
       }
-    } else {
-      const cacheKey = `itunes:${track.artistName.toLowerCase()}|||${track.trackName.toLowerCase()}`;
-      if (cacheKey in cache) {
-        url = cache[cacheKey].url;
-      } else {
-        url = await lookupItunes(track.artistName, track.trackName);
-        cache[cacheKey] = { url, fetchedAt: Date.now() };
-      }
-    }
-
     } catch {
       url = null;
+      source = null;
     }
 
-    resolved.set(key, url);
+    resolved.set(key, { url, source });
   }
 
+  return resolved;
+}
+
+export function loadOverrides(): Record<string, string | null> {
+  if (!existsSync(COVER_OVERRIDES_PATH)) return {};
+  try {
+    return JSON.parse(readFileSync(COVER_OVERRIDES_PATH, "utf8")) as Record<string, string | null>;
+  } catch {
+    return {};
+  }
+}
+
+/** Apply manual overrides on top of resolved covers. Key = "track|||artist" (lowercased). */
+export function applyOverrides(
+  resolved: Map<string, CoverResolution>,
+  overrides: Record<string, string | null>,
+): Map<string, CoverResolution> {
+  for (const [key, url] of Object.entries(overrides)) {
+    resolved.set(key, { url, source: "override" });
+  }
   return resolved;
 }
