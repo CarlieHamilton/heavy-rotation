@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.js";
 import { openDb } from "../db.js";
-import { loadCache, resolveAllCovers, saveCache, loadOverrides, applyOverrides } from "./covers.js";
+import { loadCache, resolveAllCovers, saveCache, loadOverrides, applyOverrides, type CoverResolution } from "./covers.js";
 
 const OUT_DIR = join(process.cwd(), "public", "data");
 const TOP_N = 30;
@@ -123,7 +123,10 @@ export type BuildChartsInput = {
   track_mbid: string | null;
 }[];
 
-export function aggregateChartData(rows: BuildChartsInput): {
+export function aggregateChartData(
+  rows: BuildChartsInput,
+  filterWeeks?: Set<string>,
+): {
   chartWeeks: ChartWeek[];
   trackState: Map<string, TrackState>;
   trackMeta: Map<string, TrackMeta>;
@@ -133,6 +136,7 @@ export function aggregateChartData(rows: BuildChartsInput): {
 
   for (const row of rows) {
     const weekKey = getMondayKey(row.listened_at);
+    if (filterWeeks && !filterWeeks.has(weekKey)) continue;
     const trackKey = keyOf(row.track_name, row.artist_name);
     const combinedKey = `${weekKey}|||${trackKey}`;
     const existing = weekPlays.get(combinedKey);
@@ -322,9 +326,29 @@ export function buildCharts(
   return { weeks: recentWeeks };
 }
 
-export function buildLongevity(rows: BuildChartsInput): LongevityTrack[] {
-  const { trackState, trackMeta } = aggregateChartData(rows);
+export function buildLongevity(
+  rows: BuildChartsInput,
+  opts: { window?: "all" | "52weeks" } = {},
+): LongevityTrack[] {
+  const window = opts.window ?? "all";
 
+  if (window === "all") {
+    const { trackState, trackMeta } = aggregateChartData(rows);
+    return buildLongevityTracks(trackState, trackMeta);
+  }
+
+  // "52weeks": restrict to the last 52 chart weeks
+  const { chartWeeks } = aggregateChartData(rows);
+  const last52 = chartWeeks.slice(-MAX_WEEKS);
+  const last52WeekKeys = new Set(last52.map((w) => w.weekStart));
+  const { trackState, trackMeta } = aggregateChartData(rows, last52WeekKeys);
+  return buildLongevityTracks(trackState, trackMeta);
+}
+
+function buildLongevityTracks(
+  trackState: Map<string, TrackState>,
+  trackMeta: Map<string, TrackMeta>,
+): LongevityTrack[] {
   const tracks: LongevityTrack[] = [];
 
   for (const [tk, state] of trackState) {
@@ -373,6 +397,23 @@ export function buildDaily(
   return dailyByYear;
 }
 
+type CoverableTrack = {
+  trackName: string;
+  artistName: string;
+  coverUrl: string | null;
+  coverSource: "caa" | "itunes" | "override" | null;
+};
+
+function applyCoverToTrack(
+  track: CoverableTrack,
+  coverMap: Map<string, CoverResolution>,
+): void {
+  const key = `${track.trackName.toLowerCase()}|||${track.artistName.toLowerCase()}`;
+  const resolved = coverMap.get(key);
+  track.coverUrl = resolved?.url ?? null;
+  track.coverSource = resolved?.source ?? null;
+}
+
 export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<void> {
   const db = openDb(config.dbPath);
   try {
@@ -389,7 +430,8 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
 
     const daily = buildDaily(rows);
     const charts = buildCharts(rows);
-    const longevity = buildLongevity(rows);
+    const longevity = buildLongevity(rows, { window: "all" });
+    const longevity52weeks = buildLongevity(rows, { window: "52weeks" });
 
     // Resolve album covers for unique tracks across all chart weeks
     const cache = loadCache();
@@ -403,21 +445,17 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
     await resolveAllCovers(longevity, cache, {
       refreshItunes: opts.refreshCovers,
     });
+    await resolveAllCovers(longevity52weeks, cache, {
+      refreshItunes: opts.refreshCovers,
+    });
     applyOverrides(coverMap, loadOverrides());
     for (const week of charts.weeks) {
       for (const track of week.tracks) {
-        const key = `${track.trackName.toLowerCase()}|||${track.artistName.toLowerCase()}`;
-        const resolved = coverMap.get(key);
-        track.coverUrl = resolved?.url ?? null;
-        track.coverSource = resolved?.source ?? null;
+        applyCoverToTrack(track, coverMap);
       }
     }
-    for (const track of longevity) {
-      const key = `${track.trackName.toLowerCase()}|||${track.artistName.toLowerCase()}`;
-      const resolved = coverMap.get(key);
-      track.coverUrl = resolved?.url ?? null;
-      track.coverSource = resolved?.source ?? null;
-    }
+    for (const track of longevity) applyCoverToTrack(track, coverMap);
+    for (const track of longevity52weeks) applyCoverToTrack(track, coverMap);
     saveCache(cache);
 
     mkdirSync(OUT_DIR, { recursive: true });
@@ -429,7 +467,15 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
     );
     writeFileSync(
       join(OUT_DIR, "longevity.json"),
-      JSON.stringify({ tracks: longevity, generatedAt: new Date().toISOString() }, null, 2),
+      JSON.stringify(
+        {
+          tracks: longevity,
+          tracks52weeks: longevity52weeks,
+          generatedAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      ),
     );
 
     const allChartTracks = charts.weeks.flatMap((w) => w.tracks);
@@ -443,12 +489,13 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
       {} as Record<string, number>,
     );
     const longevityCoverCount = longevity.filter((t) => t.coverUrl).length;
+    const longevity52CoverCount = longevity52weeks.filter((t) => t.coverUrl).length;
     console.log(
       `Generated daily.json (${Object.keys(daily).length} years) and charts.json (${charts.weeks.length} weeks, Top ${TOP_N} per week, ${coverCount} covers) in ${OUT_DIR}`,
     );
     console.log(`  cover sources: ${JSON.stringify(sourceCounts)}`);
     console.log(
-      `  longevity.json (${longevity.length} tracks, ${longevityCoverCount} covers)`,
+      `  longevity.json (all: ${longevity.length} tracks, ${longevityCoverCount} covers; 52w: ${longevity52weeks.length} tracks, ${longevity52CoverCount} covers)`,
     );
   } finally {
     db.close();
