@@ -5,6 +5,7 @@ import {
   addDays,
   buildCharts,
   buildDaily,
+  buildLongevity,
   type BuildChartsInput,
 } from "./generate.js";
 
@@ -262,6 +263,100 @@ describe("buildCharts Top 30 cutoff", () => {
   it("empty inputs return empty results", () => {
     expect(buildCharts([]).weeks).toEqual([]);
     expect(buildDaily([])).toEqual({});
+  });
+});
+
+describe("buildLongevity", () => {
+  const wk1 = Math.floor(new Date("2026-01-05T00:00:00Z").getTime() / 1000);
+  const wk2 = Math.floor(new Date("2026-01-12T00:00:00Z").getTime() / 1000);
+  const wk3 = Math.floor(new Date("2026-01-19T00:00:00Z").getTime() / 1000);
+
+  it("returns empty array for empty input", () => {
+    expect(buildLongevity([])).toEqual([]);
+  });
+
+  it("caps at Top 30 sorted by weeksOnChart desc", () => {
+    const rows: BuildChartsInput = [];
+    for (let i = 1; i <= 35; i++) {
+      const plays = 36 - i;
+      for (let j = 0; j < plays; j++) {
+        rows.push(mkRow(wk1, `Track ${i}`, "Artist"));
+      }
+    }
+    const result = buildLongevity(rows);
+    expect(result.length).toBe(30);
+    expect(result[0].trackName).toBe("Track 1");
+    expect(result[0].weeksOnChart).toBe(1);
+    expect(result[29].trackName).toBe("Track 30");
+    expect(result.map((t) => t.trackName)).not.toContain("Track 31");
+    expect(result.map((t) => t.trackName)).not.toContain("Track 35");
+    // ranks assigned 1..30
+    expect(result.map((t) => t.rank)).toEqual(Array.from({ length: 30 }, (_, i) => i + 1));
+  });
+
+  it("tie-breaks by weeksOnChart desc → peakRank asc → trackName asc", () => {
+    const rows: BuildChartsInput = [
+      // wk1: Track A #1 (3 plays), Track B #2 (2 plays), Track C #3 (1 play)
+      mkRow(wk1, "Track A", "Artist"),
+      mkRow(wk1 + 1, "Track A", "Artist"),
+      mkRow(wk1 + 2, "Track A", "Artist"),
+      mkRow(wk1 + 3, "Track B", "Artist"),
+      mkRow(wk1 + 4, "Track B", "Artist"),
+      mkRow(wk1 + 5, "Track C", "Artist"),
+      // wk2: Track A #1 (3 plays), Track B #2 (2 plays)
+      mkRow(wk2, "Track A", "Artist"),
+      mkRow(wk2 + 1, "Track A", "Artist"),
+      mkRow(wk2 + 2, "Track A", "Artist"),
+      mkRow(wk2 + 3, "Track B", "Artist"),
+      mkRow(wk2 + 4, "Track B", "Artist"),
+      // wk3: Track A #1 (3 plays), Track B #2 (2 plays), Track C #3 (1 play)
+      mkRow(wk3, "Track A", "Artist"),
+      mkRow(wk3 + 1, "Track A", "Artist"),
+      mkRow(wk3 + 2, "Track A", "Artist"),
+      mkRow(wk3 + 3, "Track B", "Artist"),
+      mkRow(wk3 + 4, "Track B", "Artist"),
+      mkRow(wk3 + 5, "Track C", "Artist"),
+    ];
+
+    const result = buildLongevity(rows);
+    // Track A: 3 wks, peak 1  |  Track B: 3 wks, peak 2  |  Track C: 2 wks, peak 3
+    expect(result.map((t) => t.trackName)).toEqual(["Track A", "Track B", "Track C"]);
+    expect(result[0].weeksOnChart).toBe(3);
+    expect(result[0].peakRank).toBe(1);
+    expect(result[1].weeksOnChart).toBe(3);
+    expect(result[1].peakRank).toBe(2);
+    expect(result[2].weeksOnChart).toBe(2);
+    expect(result[2].peakRank).toBe(3);
+  });
+
+  it("accumulates weeksOnChart across re-entries", () => {
+    // wk1: Track A #1; wk2: Track A off chart (#31 behind 30 blockers); wk3: Track A #1
+    const rows: BuildChartsInput = [
+      mkRow(wk1, "Track A", "Artist"),
+      // wk2: 30 blockers ahead of Track A
+      ...Array.from({ length: 30 }, (_, i) => mkRow(wk2 + i, `Blocker ${i}`, "Artist")),
+      mkRow(wk2 + 30, "Track A", "Artist"),
+      mkRow(wk3, "Track A", "Artist"),
+    ];
+
+    const result = buildLongevity(rows);
+    const trackA = result.find((t) => t.trackName === "Track A")!;
+    expect(trackA.weeksOnChart).toBe(2);
+    expect(trackA.firstWeek).toBe("2026-01-05");
+    expect(trackA.lastWeek).toBe("2026-01-19");
+  });
+
+  it("records firstWeek and lastWeek per track", () => {
+    const rows: BuildChartsInput = [
+      mkRow(wk1, "Song A", "Artist X"),
+      mkRow(wk3, "Song A", "Artist X"),
+    ];
+
+    const result = buildLongevity(rows);
+    const songA = result.find((t) => t.trackName === "Song A")!;
+    expect(songA.weeksOnChart).toBe(2);
+    expect(songA.firstWeek).toBe("2026-01-05");
+    expect(songA.lastWeek).toBe("2026-01-19");
   });
 });
 
