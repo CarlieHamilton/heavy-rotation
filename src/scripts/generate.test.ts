@@ -68,7 +68,7 @@ const mkRow = (
   track_mbid: null,
 });
 
-describe("buildCharts Top 30 cutoff", () => {
+describe("buildCharts Top 10 cutoff", () => {
   it("excludes #31 and beyond", () => {
     const monday = Math.floor(new Date("2026-01-05T00:00:00Z").getTime() / 1000);
     const rows: BuildChartsInput = [];
@@ -82,26 +82,26 @@ describe("buildCharts Top 30 cutoff", () => {
     }
     const { weeks } = buildCharts(rows);
     expect(weeks.length).toBe(1);
-    expect(weeks[0].tracks.length).toBe(30);
+    expect(weeks[0].tracks.length).toBe(10);
     expect(weeks[0].tracks[0].trackName).toBe("Track 1");
-    expect(weeks[0].tracks[29].trackName).toBe("Track 30");
+    expect(weeks[0].tracks[9].trackName).toBe("Track 10");
     const trackNames = weeks[0].tracks.map((t) => t.trackName);
-    expect(trackNames).not.toContain("Track 31");
+    expect(trackNames).not.toContain("Track 11");
     expect(trackNames).not.toContain("Track 35");
   });
 
-  it("tracks #31 → #10 as NEW (weeksOnChart: 1)", () => {
+  it("tracks #11 → #10 as NEW (weeksOnChart: 1)", () => {
     const wk1 = Math.floor(new Date("2026-01-05T00:00:00Z").getTime() / 1000);
     const wk2 = Math.floor(new Date("2026-01-12T00:00:00Z").getTime() / 1000);
 
-    // Week 1: Song A is #31 (not in Top 30, so not on chart at all)
-    // Week 2: Song A is #10 (enters Top 30)
+    // Week 1: Song A is #11 (not in Top 10, so not on chart at all)
+    // Week 2: Song A is #10 (enters Top 10)
     const rows = [
       // Week 1: 30 tracks ahead of Song A, plus Song A at #31
-      ...Array.from({ length: 30 }, (_, i) =>
+      ...Array.from({ length: 10 }, (_, i) =>
         mkRow(wk1 + i, `Blocker ${i}`, "Artist"),
       ),
-      mkRow(wk1 + 30, "Song A", "Artist X"),
+      mkRow(wk1 + 10, "Song A", "Artist X"),
       // Week 2: Song A jumps to #10
       mkRow(wk2, "Song A", "Artist X"),
     ];
@@ -275,7 +275,7 @@ describe("buildLongevity", () => {
     expect(buildLongevity([])).toEqual([]);
   });
 
-  it("caps at Top 30 sorted by weeksOnChart desc", () => {
+  it("caps at Top 10 sorted by weeksOnChart desc", () => {
     const rows: BuildChartsInput = [];
     for (let i = 1; i <= 35; i++) {
       const plays = 36 - i;
@@ -284,14 +284,14 @@ describe("buildLongevity", () => {
       }
     }
     const result = buildLongevity(rows);
-    expect(result.length).toBe(30);
+    expect(result.length).toBe(10);
     expect(result[0].trackName).toBe("Track 1");
     expect(result[0].weeksOnChart).toBe(1);
-    expect(result[29].trackName).toBe("Track 30");
-    expect(result.map((t) => t.trackName)).not.toContain("Track 31");
+    expect(result[9].trackName).toBe("Track 10");
+    expect(result.map((t) => t.trackName)).not.toContain("Track 11");
     expect(result.map((t) => t.trackName)).not.toContain("Track 35");
     // ranks assigned 1..30
-    expect(result.map((t) => t.rank)).toEqual(Array.from({ length: 30 }, (_, i) => i + 1));
+    expect(result.map((t) => t.rank)).toEqual(Array.from({ length: 10 }, (_, i) => i + 1));
   });
 
   it("tie-breaks by weeksOnChart desc → peakRank asc → trackName asc", () => {
@@ -330,12 +330,12 @@ describe("buildLongevity", () => {
   });
 
   it("accumulates weeksOnChart across re-entries", () => {
-    // wk1: Track A #1; wk2: Track A off chart (#31 behind 30 blockers); wk3: Track A #1
+    // wk1: Track A #1; wk2: Track A off chart (#11 behind 10 blockers); wk3: Track A #1
     const rows: BuildChartsInput = [
       mkRow(wk1, "Track A", "Artist"),
-      // wk2: 30 blockers ahead of Track A
-      ...Array.from({ length: 30 }, (_, i) => mkRow(wk2 + i, `Blocker ${i}`, "Artist")),
-      mkRow(wk2 + 30, "Track A", "Artist"),
+      // wk2: 10 blockers ahead of Track A
+      ...Array.from({ length: 10 }, (_, i) => mkRow(wk2 + i, `Blocker ${i}`, "Artist")),
+      mkRow(wk2 + 10, "Track A", "Artist"),
       mkRow(wk3, "Track A", "Artist"),
     ];
 

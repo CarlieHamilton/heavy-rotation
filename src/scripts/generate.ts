@@ -5,7 +5,7 @@ import { openDb } from "../db.js";
 import { loadCache, resolveAllCovers, saveCache, loadOverrides, applyOverrides, type CoverResolution } from "./covers.js";
 
 const OUT_DIR = join(process.cwd(), "public", "data");
-const TOP_N = 30;
+const TOP_N = 10;
 const MAX_WEEKS = 52;
 
 export function formatBrisbaneDate(ts: number): string {
