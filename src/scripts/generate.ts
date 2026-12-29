@@ -62,6 +62,8 @@ type TrackState = {
   weeksOnChart: number;
   consecutiveWeeksAtNo1: number;
   peakRank: number;
+  firstWeek: string | null;
+  lastWeek: string | null;
 };
 
 type ChartTrack = {
@@ -85,6 +87,33 @@ type ChartWeek = {
   tracks: ChartTrack[];
 };
 
+type TrackMeta = {
+  trackName: string;
+  artistName: string;
+  albumName: string | null;
+  releaseMbid: string | null;
+};
+
+type LongevityTrack = {
+  rank: number;
+  trackName: string;
+  artistName: string;
+  albumName: string | null;
+  releaseMbid: string | null;
+  coverUrl: string | null;
+  coverSource: "caa" | "itunes" | "override" | null;
+  weeksOnChart: number;
+  peakRank: number;
+  consecutiveWeeksAtNo1: number;
+  firstWeek: string | null;
+  lastWeek: string | null;
+};
+
+type LongevityData = {
+  tracks: LongevityTrack[];
+  generatedAt: string;
+};
+
 export type BuildChartsInput = {
   listened_at: number;
   track_name: string;
@@ -94,9 +123,11 @@ export type BuildChartsInput = {
   track_mbid: string | null;
 }[];
 
-export function buildCharts(
-  rows: BuildChartsInput,
-): { weeks: ChartWeek[] } {
+export function aggregateChartData(rows: BuildChartsInput): {
+  chartWeeks: ChartWeek[];
+  trackState: Map<string, TrackState>;
+  trackMeta: Map<string, TrackMeta>;
+} {
   // Group plays by (weekKey, trackKey)
   const weekPlays = new Map<string, WeekPlay>();
 
@@ -193,6 +224,7 @@ export function buildCharts(
   // Compute deltas and streaks chronologically.
   const prevRankByWeek = new Map<string, Map<string, number>>();
   const trackState = new Map<string, TrackState>();
+  const trackMeta = new Map<string, TrackMeta>();
   const chartWeeks: ChartWeek[] = [];
 
   for (const wk of weekKeys) {
@@ -214,6 +246,8 @@ export function buildCharts(
         weeksOnChart: 0,
         consecutiveWeeksAtNo1: 0,
         peakRank: 99999,
+        firstWeek: null,
+        lastWeek: null,
       };
 
       const prevRank = prevRankMap?.get(tk);
@@ -237,7 +271,18 @@ export function buildCharts(
         state.consecutiveWeeksAtNo1 = 0;
       }
       state.peakRank = Math.min(state.peakRank, t.rank);
+      if (state.firstWeek === null) {
+        state.firstWeek = wk;
+      }
+      state.lastWeek = wk;
       trackState.set(tk, state);
+
+      trackMeta.set(tk, {
+        trackName: t.trackName,
+        artistName: t.artistName,
+        albumName: t.albumName,
+        releaseMbid: t.releaseMbid,
+      });
 
       thisWeekRankMap.set(tk, t.rank);
 
@@ -261,12 +306,58 @@ export function buildCharts(
     chartWeeks.push(weekEntry);
   }
 
+  return { chartWeeks, trackState, trackMeta };
+}
+
+export function buildCharts(
+  rows: BuildChartsInput,
+): { weeks: ChartWeek[] } {
+  const { chartWeeks } = aggregateChartData(rows);
+
   // Keep only the most recent MAX_WEEKS weeks
   chartWeeks.reverse();
   const recentWeeks = chartWeeks.slice(0, MAX_WEEKS);
   recentWeeks.reverse();
 
   return { weeks: recentWeeks };
+}
+
+export function buildLongevity(rows: BuildChartsInput): LongevityTrack[] {
+  const { trackState, trackMeta } = aggregateChartData(rows);
+
+  const tracks: LongevityTrack[] = [];
+
+  for (const [tk, state] of trackState) {
+    const meta = trackMeta.get(tk);
+    if (!meta) continue;
+    tracks.push({
+      rank: 0, // assigned after sort
+      trackName: meta.trackName,
+      artistName: meta.artistName,
+      albumName: meta.albumName,
+      releaseMbid: meta.releaseMbid,
+      coverUrl: null,
+      coverSource: null,
+      weeksOnChart: state.weeksOnChart,
+      peakRank: state.peakRank,
+      consecutiveWeeksAtNo1: state.consecutiveWeeksAtNo1,
+      firstWeek: state.firstWeek,
+      lastWeek: state.lastWeek,
+    });
+  }
+
+  tracks.sort(
+    (a, b) =>
+      b.weeksOnChart - a.weeksOnChart ||
+      a.peakRank - b.peakRank ||
+      a.trackName.localeCompare(b.trackName),
+  );
+
+  for (let i = 0; i < Math.min(TOP_N, tracks.length); i++) {
+    tracks[i].rank = i + 1;
+  }
+
+  return tracks.slice(0, TOP_N);
 }
 
 export function buildDaily(
