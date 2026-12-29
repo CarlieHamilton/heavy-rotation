@@ -125,12 +125,14 @@ export type BuildChartsInput = {
 
 export function aggregateChartData(
   rows: BuildChartsInput,
-  filterWeeks?: Set<string>,
+  opts: { filterWeeks?: Set<string>; usePeakRankTiebreak?: boolean } = {},
 ): {
   chartWeeks: ChartWeek[];
   trackState: Map<string, TrackState>;
   trackMeta: Map<string, TrackMeta>;
 } {
+  const { filterWeeks, usePeakRankTiebreak = false } = opts;
+
   // Group plays by (weekKey, trackKey)
   const weekPlays = new Map<string, WeekPlay>();
 
@@ -200,16 +202,25 @@ export function aggregateChartData(
 
   const weekKeys = Array.from(playsByWeek.keys()).sort();
 
-  // Build per-week Top 30 ranked tracks, sorted chronologically by weekKey
+  // Build per-week Top N ranked tracks, sorted chronologically by weekKey
   const weekTracks: Record<string, RankedTrack[]> = {};
+  const peakRankByTrack = usePeakRankTiebreak ? new Map<string, number>() : null;
+  const weeksOnChartByTrack = usePeakRankTiebreak ? new Map<string, number>() : null;
   for (const wk of weekKeys) {
     const tracks = playsByWeek
       .get(wk)!
       .sort(
         (a, b) =>
           b.plays - a.plays ||
-          a.trackName.localeCompare(b.trackName) ||
-          a.artistName.localeCompare(b.artistName),
+          (usePeakRankTiebreak
+            ? (peakRankByTrack!.get(a.trackKey) ?? 99999) -
+              (peakRankByTrack!.get(b.trackKey) ?? 99999)
+            : a.trackName.localeCompare(b.trackName)) ||
+          (usePeakRankTiebreak
+            ? (weeksOnChartByTrack!.get(b.trackKey) ?? 0) -
+              (weeksOnChartByTrack!.get(a.trackKey) ?? 0)
+            : 0) ||
+          a.trackName.localeCompare(b.trackName),
       )
       .slice(0, TOP_N)
       .map((t, i) => ({
@@ -222,6 +233,17 @@ export function aggregateChartData(
         plays: t.plays,
         rank: i + 1,
       }));
+
+    if (usePeakRankTiebreak && peakRankByTrack && weeksOnChartByTrack) {
+      // Update peak rank and weeks-on-chart from previous weeks for next week's tie-breaking.
+      for (const rt of tracks) {
+        const tk = keyOf(rt.trackName, rt.artistName);
+        const existingPeak = peakRankByTrack.get(tk) ?? 99999;
+        peakRankByTrack.set(tk, Math.min(existingPeak, rt.rank));
+        const existingWeeks = weeksOnChartByTrack.get(tk) ?? 0;
+        weeksOnChartByTrack.set(tk, existingWeeks + 1);
+      }
+    }
     weekTracks[wk] = tracks;
   }
 
@@ -316,7 +338,9 @@ export function aggregateChartData(
 export function buildCharts(
   rows: BuildChartsInput,
 ): { weeks: ChartWeek[] } {
-  const { chartWeeks } = aggregateChartData(rows);
+  const { chartWeeks } = aggregateChartData(rows, {
+    usePeakRankTiebreak: true,
+  });
 
   // Keep only the most recent MAX_WEEKS weeks
   chartWeeks.reverse();
@@ -341,7 +365,9 @@ export function buildLongevity(
   const { chartWeeks } = aggregateChartData(rows);
   const last52 = chartWeeks.slice(-MAX_WEEKS);
   const last52WeekKeys = new Set(last52.map((w) => w.weekStart));
-  const { trackState, trackMeta } = aggregateChartData(rows, last52WeekKeys);
+  const { trackState, trackMeta } = aggregateChartData(rows, {
+    filterWeeks: last52WeekKeys,
+  });
   return buildLongevityTracks(trackState, trackMeta);
 }
 
