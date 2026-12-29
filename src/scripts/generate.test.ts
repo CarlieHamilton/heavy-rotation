@@ -346,17 +346,47 @@ describe("buildLongevity", () => {
     expect(trackA.lastWeek).toBe("2026-01-19");
   });
 
-  it("records firstWeek and lastWeek per track", () => {
-    const rows: BuildChartsInput = [
-      mkRow(wk1, "Song A", "Artist X"),
-      mkRow(wk3, "Song A", "Artist X"),
-    ];
+  it("52-week window excludes tracks from older weeks", () => {
+    const startDate = Math.floor(new Date("2026-01-05T00:00:00Z").getTime() / 1000);
+    const rows: BuildChartsInput = [];
 
-    const result = buildLongevity(rows);
-    const songA = result.find((t) => t.trackName === "Song A")!;
-    expect(songA.weeksOnChart).toBe(2);
-    expect(songA.firstWeek).toBe("2026-01-05");
-    expect(songA.lastWeek).toBe("2026-01-19");
+    for (let w = 0; w < 53; w++) {
+      const weekTs = startDate + w * 7 * 24 * 60 * 60;
+      // Track A in every week
+      rows.push(mkRow(weekTs, "Track A", "Artist"));
+      if (w === 0) {
+        // Extra play for Track A in week 1 (so it's #1)
+        rows.push(mkRow(weekTs + 1, "Track A", "Artist"));
+        // Old Track only in week 1
+        rows.push(mkRow(weekTs + 2, "Old Track", "Artist"));
+      }
+    }
+
+    const allTime = buildLongevity(rows, { window: "all" });
+    const fiftyTwo = buildLongevity(rows, { window: "52weeks" });
+
+    // All-time: Track A = 53 weeks, Old Track = 1 week
+    const trackAAll = allTime.find((t) => t.trackName === "Track A")!;
+    expect(trackAAll.weeksOnChart).toBe(53);
+    const oldAll = allTime.find((t) => t.trackName === "Old Track")!;
+    expect(oldAll).toBeDefined();
+    expect(oldAll.weeksOnChart).toBe(1);
+
+    // 52-week: Track A = 52 weeks, Old Track absent
+    const trackA52 = fiftyTwo.find((t) => t.trackName === "Track A")!;
+    expect(trackA52.weeksOnChart).toBe(52);
+    expect(fiftyTwo.find((t) => t.trackName === "Old Track")).toBeUndefined();
+  });
+
+  it("52-week window returns empty for empty input", () => {
+    expect(buildLongevity([], { window: "52weeks" })).toEqual([]);
+  });
+
+  it("default window is all-time", () => {
+    const rows: BuildChartsInput = [mkRow(wk1, "Song A", "Artist X")];
+    const defaultResult = buildLongevity(rows);
+    const allResult = buildLongevity(rows, { window: "all" });
+    expect(defaultResult).toEqual(allResult);
   });
 });
 
