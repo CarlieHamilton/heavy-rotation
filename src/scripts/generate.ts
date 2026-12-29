@@ -389,6 +389,7 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
 
     const daily = buildDaily(rows);
     const charts = buildCharts(rows);
+    const longevity = buildLongevity(rows);
 
     // Resolve album covers for unique tracks across all chart weeks
     const cache = loadCache();
@@ -397,6 +398,11 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
       cache,
       { refreshItunes: opts.refreshCovers },
     );
+    // Resolve covers for longevity tracks too (may include older tracks
+    // outside the 52-week window); dedupes by track key with chart tracks.
+    await resolveAllCovers(longevity, cache, {
+      refreshItunes: opts.refreshCovers,
+    });
     applyOverrides(coverMap, loadOverrides());
     for (const week of charts.weeks) {
       for (const track of week.tracks) {
@@ -406,6 +412,12 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
         track.coverSource = resolved?.source ?? null;
       }
     }
+    for (const track of longevity) {
+      const key = `${track.trackName.toLowerCase()}|||${track.artistName.toLowerCase()}`;
+      const resolved = coverMap.get(key);
+      track.coverUrl = resolved?.url ?? null;
+      track.coverSource = resolved?.source ?? null;
+    }
     saveCache(cache);
 
     mkdirSync(OUT_DIR, { recursive: true });
@@ -414,6 +426,10 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
     writeFileSync(
       join(OUT_DIR, "charts.json"),
       JSON.stringify(charts, null, 2),
+    );
+    writeFileSync(
+      join(OUT_DIR, "longevity.json"),
+      JSON.stringify({ tracks: longevity, generatedAt: new Date().toISOString() }, null, 2),
     );
 
     const allChartTracks = charts.weeks.flatMap((w) => w.tracks);
@@ -426,10 +442,14 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
       },
       {} as Record<string, number>,
     );
+    const longevityCoverCount = longevity.filter((t) => t.coverUrl).length;
     console.log(
       `Generated daily.json (${Object.keys(daily).length} years) and charts.json (${charts.weeks.length} weeks, Top ${TOP_N} per week, ${coverCount} covers) in ${OUT_DIR}`,
     );
     console.log(`  cover sources: ${JSON.stringify(sourceCounts)}`);
+    console.log(
+      `  longevity.json (${longevity.length} tracks, ${longevityCoverCount} covers)`,
+    );
   } finally {
     db.close();
   }
