@@ -2,12 +2,13 @@
   import { onMount } from "svelte";
   import Beatmap from "./components/Beatmap.svelte";
   import Topspin from "./components/Topspin.svelte";
-  import type { DailyData, ChartsData, ActiveTab } from "./types.js";
+  import type { DailyData, ChartsData, ActiveTab, LongevityData } from "./types.js";
 
   let tab = $state<ActiveTab>("beatmap");
 
   let daily = $state<DailyData | null>(null);
   let charts = $state<ChartsData | null>(null);
+  let longevity = $state<LongevityData | null>(null);
   let loading = $state(true);
   let error = $state<string | null>(null);
 
@@ -24,15 +25,17 @@
     try {
       loading = true;
       error = null;
-      const [dailyRes, chartsRes] = await Promise.all([
+      const [dailyRes, chartsRes, longevityRes] = await Promise.all([
         fetch(`${import.meta.env.BASE_URL}data/daily.json`),
         fetch(`${import.meta.env.BASE_URL}data/charts.json`),
+        fetch(`${import.meta.env.BASE_URL}data/longevity.json`),
       ]);
-      if (!dailyRes.ok || !chartsRes.ok) {
+      if (!dailyRes.ok || !chartsRes.ok || !longevityRes.ok) {
         throw new Error("Failed to load data — run `npm run generate` first");
       }
       daily = await dailyRes.json();
       charts = await chartsRes.json();
+      longevity = await longevityRes.json();
     } catch (err) {
       error = err instanceof Error ? err.message : "Unknown error";
     } finally {
@@ -97,7 +100,7 @@
       {#if tab === "beatmap"}
         <Beatmap data={daily!} />
       {:else}
-        <Topspin data={charts!} />
+        <Topspin data={charts!} longevity={longevity ?? undefined} />
       {/if}
     {/if}
   </main>
