@@ -5,6 +5,7 @@
   let { data, longevity }: { data: ChartsData; longevity?: LongevityData } = $props();
 
   let view = $state<"weekly" | "longevity">("weekly");
+  let subView = $state<"all" | "52weeks">("52weeks");
 
   const weeks = $derived(data.weeks);
   let selectedIndex = $state<number>(-1);
@@ -17,6 +18,10 @@
   );
 
   const longevityTracks = $derived(longevity?.tracks ?? []);
+  const longevity52weeksTracks = $derived(longevity?.tracks52weeks ?? []);
+  const activeLongevityTracks = $derived(
+    subView === "52weeks" ? longevity52weeksTracks : longevityTracks
+  );
 
   function prevWeek() {
     if (activeIndex > 0) selectedIndex = activeIndex - 1;
@@ -42,6 +47,13 @@
     return "px-4 py-1.5 rounded-lg text-sm font-medium bg-transparent text-zinc-400 hover:bg-zinc-800/30 hover:text-zinc-200";
   }
 
+  function subViewClass(name: "all" | "52weeks"): string {
+    if (subView === name) {
+      return "px-4 py-1.5 rounded-lg text-sm font-medium bg-zinc-800 text-zinc-100 border-zinc-600";
+    }
+    return "px-4 py-1.5 rounded-lg text-sm font-medium bg-transparent text-zinc-400 hover:bg-zinc-800/30 hover:text-zinc-200";
+  }
+
   function streakLabel(track: { consecutiveWeeksAtNo1: number; rank: number }): string {
     return track.rank === 1
       ? `#1 · ${track.consecutiveWeeksAtNo1} ${wkLabel(track.consecutiveWeeksAtNo1)}`
@@ -58,45 +70,64 @@
       </p>
     </div>
 
-    <div class="flex items-center gap-4">
-      <button
-        class={viewClass("weekly")}
-        onclick={() => { view = "weekly"; }}
-      >
-        Weekly
-      </button>
-      <button
-        class={viewClass("longevity")}
-        onclick={() => { view = "longevity"; }}
-      >
-        Longevity
-      </button>
+    <div class="flex flex-col gap-2 items-end">
+      <div class="flex items-center gap-2 flex-wrap">
+        <button
+          class={viewClass("weekly")}
+          onclick={() => { view = "weekly"; }}
+        >
+          Weekly
+        </button>
+        <button
+          class={viewClass("longevity")}
+          onclick={() => { view = "longevity"; }}
+        >
+          Longevity
+        </button>
+      </div>
 
       {#if view === "weekly"}
-        <button
-          disabled={activeIndex === 0}
-          class="px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900/50 text-zinc-400 disabled:opacity-50 hover:bg-zinc-800/50 hover:text-zinc-200 transition-colors"
-          onclick={prevWeek}
-        >
-          ←
-        </button>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button
+            disabled={activeIndex === 0}
+            class="px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900/50 text-zinc-400 disabled:opacity-50 hover:bg-zinc-800/50 hover:text-zinc-200 transition-colors"
+            onclick={prevWeek}
+          >
+            ←
+          </button>
 
-        <select
-          bind:value={selectedIndex}
-          class="bg-zinc-900/50 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-zinc-100 focus:outline-none focus:border-emerald-500"
-        >
-          {#each weekOptions as option}
-            <option value={option.index}>{option.label}</option>
-          {/each}
-        </select>
+          <select
+            bind:value={selectedIndex}
+            class="bg-zinc-900/50 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-zinc-100 focus:outline-none focus:border-emerald-500"
+          >
+            {#each weekOptions as option}
+              <option value={option.index}>{option.label}</option>
+            {/each}
+          </select>
 
-        <button
-          disabled={activeIndex === weeks.length - 1}
-          class="px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900/50 text-zinc-400 disabled:opacity-50 hover:bg-zinc-800/50 hover:text-zinc-200 transition-colors"
-          onclick={nextWeek}
-        >
-          →
-        </button>
+          <button
+            disabled={activeIndex === weeks.length - 1}
+            class="px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-900/50 text-zinc-400 disabled:opacity-50 hover:bg-zinc-800/50 hover:text-zinc-200 transition-colors"
+            onclick={nextWeek}
+          >
+            →
+          </button>
+        </div>
+      {:else}
+        <div class="flex items-center gap-2 flex-wrap">
+          <button
+            class={subViewClass("all")}
+            onclick={() => { subView = "all"; }}
+          >
+            All Time
+          </button>
+          <button
+            class={subViewClass("52weeks")}
+            onclick={() => { subView = "52weeks"; }}
+          >
+            Last 52 Weeks
+          </button>
+        </div>
       {/if}
     </div>
   </div>
@@ -152,7 +183,7 @@
                 </td>
                 <td class="py-4 px-4 font-mono tabular-nums text-zinc-100 text-right border-l border-zinc-800/50">{track.plays}</td>
                 <td class="py-4 px-4 text-sm border-l border-zinc-800/50">
-                  <div class="flex items-center gap-2 text-zinc-500 text-[10px] whitespace-nowrap">
+                   <div class="flex items-center gap-2 text-zinc-400 text-xs whitespace-nowrap">
                     <span>Peak #{track.peakRank}</span>
                     <span>·</span>
                     <span>{track.weeksOnChart} {wkLabel(track.weeksOnChart)}</span>
@@ -175,7 +206,7 @@
       </div>
     {/if}
   {:else}
-    {#if longevityTracks.length > 0}
+    {#if activeLongevityTracks.length > 0}
       <div class="bg-zinc-900/70 border border-zinc-800 rounded-2xl overflow-x-auto">
         <div class="min-w-full">
           <table class="w-full text-left border-collapse">
@@ -189,7 +220,7 @@
             </tr>
           </thead>
           <tbody>
-            {#each longevityTracks as track}
+            {#each activeLongevityTracks as track}
               <tr class={rowClass(track.rank)}>
                 <td class="py-4 px-4 font-mono tabular-nums text-zinc-100 text-center">
                   <div class="font-bold">{track.rank}</div>
@@ -220,7 +251,7 @@
                   {track.weeksOnChart}
                 </td>
                 <td class="py-4 px-4 text-sm border-l border-zinc-800/50">
-                  <div class="flex items-center gap-2 text-zinc-500 text-[10px] whitespace-nowrap">
+                   <div class="flex items-center gap-2 text-zinc-400 text-xs whitespace-nowrap">
                     <span>Peak #{track.peakRank}</span>
                     {#if track.consecutiveWeeksAtNo1 > 0}
                       <span>·</span>
@@ -228,7 +259,7 @@
                     {/if}
                   </div>
                   {#if track.firstWeek && track.lastWeek}
-                    <div class="mt-1 text-xs text-zinc-600">
+                    <div class="mt-1 text-xs text-zinc-500">
                       {track.firstWeek} → {track.lastWeek}
                     </div>
                   {/if}

@@ -40,6 +40,7 @@ export interface LongevityTrack {
 
 export interface LongevityData {
   tracks: LongevityTrack[];
+  tracks52weeks: LongevityTrack[];
   generatedAt?: string;
 }
 
