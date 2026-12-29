@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.js";
 import { openDb } from "../db.js";
-import { loadCache, resolveAllCovers, saveCache, loadOverrides, applyOverrides } from "./covers.js";
+import { loadCache, resolveAllCovers, saveCache, loadOverrides, applyOverrides, type CoverResolution } from "./covers.js";
 
 const OUT_DIR = join(process.cwd(), "public", "data");
 const TOP_N = 30;
@@ -62,6 +62,8 @@ type TrackState = {
   weeksOnChart: number;
   consecutiveWeeksAtNo1: number;
   peakRank: number;
+  firstWeek: string | null;
+  lastWeek: string | null;
 };
 
 type ChartTrack = {
@@ -85,6 +87,33 @@ type ChartWeek = {
   tracks: ChartTrack[];
 };
 
+type TrackMeta = {
+  trackName: string;
+  artistName: string;
+  albumName: string | null;
+  releaseMbid: string | null;
+};
+
+type LongevityTrack = {
+  rank: number;
+  trackName: string;
+  artistName: string;
+  albumName: string | null;
+  releaseMbid: string | null;
+  coverUrl: string | null;
+  coverSource: "caa" | "itunes" | "override" | null;
+  weeksOnChart: number;
+  peakRank: number;
+  consecutiveWeeksAtNo1: number;
+  firstWeek: string | null;
+  lastWeek: string | null;
+};
+
+type LongevityData = {
+  tracks: LongevityTrack[];
+  generatedAt: string;
+};
+
 export type BuildChartsInput = {
   listened_at: number;
   track_name: string;
@@ -94,14 +123,20 @@ export type BuildChartsInput = {
   track_mbid: string | null;
 }[];
 
-export function buildCharts(
+export function aggregateChartData(
   rows: BuildChartsInput,
-): { weeks: ChartWeek[] } {
+  filterWeeks?: Set<string>,
+): {
+  chartWeeks: ChartWeek[];
+  trackState: Map<string, TrackState>;
+  trackMeta: Map<string, TrackMeta>;
+} {
   // Group plays by (weekKey, trackKey)
   const weekPlays = new Map<string, WeekPlay>();
 
   for (const row of rows) {
     const weekKey = getMondayKey(row.listened_at);
+    if (filterWeeks && !filterWeeks.has(weekKey)) continue;
     const trackKey = keyOf(row.track_name, row.artist_name);
     const combinedKey = `${weekKey}|||${trackKey}`;
     const existing = weekPlays.get(combinedKey);
@@ -193,6 +228,7 @@ export function buildCharts(
   // Compute deltas and streaks chronologically.
   const prevRankByWeek = new Map<string, Map<string, number>>();
   const trackState = new Map<string, TrackState>();
+  const trackMeta = new Map<string, TrackMeta>();
   const chartWeeks: ChartWeek[] = [];
 
   for (const wk of weekKeys) {
@@ -214,6 +250,8 @@ export function buildCharts(
         weeksOnChart: 0,
         consecutiveWeeksAtNo1: 0,
         peakRank: 99999,
+        firstWeek: null,
+        lastWeek: null,
       };
 
       const prevRank = prevRankMap?.get(tk);
@@ -237,7 +275,18 @@ export function buildCharts(
         state.consecutiveWeeksAtNo1 = 0;
       }
       state.peakRank = Math.min(state.peakRank, t.rank);
+      if (state.firstWeek === null) {
+        state.firstWeek = wk;
+      }
+      state.lastWeek = wk;
       trackState.set(tk, state);
+
+      trackMeta.set(tk, {
+        trackName: t.trackName,
+        artistName: t.artistName,
+        albumName: t.albumName,
+        releaseMbid: t.releaseMbid,
+      });
 
       thisWeekRankMap.set(tk, t.rank);
 
@@ -261,12 +310,78 @@ export function buildCharts(
     chartWeeks.push(weekEntry);
   }
 
+  return { chartWeeks, trackState, trackMeta };
+}
+
+export function buildCharts(
+  rows: BuildChartsInput,
+): { weeks: ChartWeek[] } {
+  const { chartWeeks } = aggregateChartData(rows);
+
   // Keep only the most recent MAX_WEEKS weeks
   chartWeeks.reverse();
   const recentWeeks = chartWeeks.slice(0, MAX_WEEKS);
   recentWeeks.reverse();
 
   return { weeks: recentWeeks };
+}
+
+export function buildLongevity(
+  rows: BuildChartsInput,
+  opts: { window?: "all" | "52weeks" } = {},
+): LongevityTrack[] {
+  const window = opts.window ?? "all";
+
+  if (window === "all") {
+    const { trackState, trackMeta } = aggregateChartData(rows);
+    return buildLongevityTracks(trackState, trackMeta);
+  }
+
+  // "52weeks": restrict to the last 52 chart weeks
+  const { chartWeeks } = aggregateChartData(rows);
+  const last52 = chartWeeks.slice(-MAX_WEEKS);
+  const last52WeekKeys = new Set(last52.map((w) => w.weekStart));
+  const { trackState, trackMeta } = aggregateChartData(rows, last52WeekKeys);
+  return buildLongevityTracks(trackState, trackMeta);
+}
+
+function buildLongevityTracks(
+  trackState: Map<string, TrackState>,
+  trackMeta: Map<string, TrackMeta>,
+): LongevityTrack[] {
+  const tracks: LongevityTrack[] = [];
+
+  for (const [tk, state] of trackState) {
+    const meta = trackMeta.get(tk);
+    if (!meta) continue;
+    tracks.push({
+      rank: 0, // assigned after sort
+      trackName: meta.trackName,
+      artistName: meta.artistName,
+      albumName: meta.albumName,
+      releaseMbid: meta.releaseMbid,
+      coverUrl: null,
+      coverSource: null,
+      weeksOnChart: state.weeksOnChart,
+      peakRank: state.peakRank,
+      consecutiveWeeksAtNo1: state.consecutiveWeeksAtNo1,
+      firstWeek: state.firstWeek,
+      lastWeek: state.lastWeek,
+    });
+  }
+
+  tracks.sort(
+    (a, b) =>
+      b.weeksOnChart - a.weeksOnChart ||
+      a.peakRank - b.peakRank ||
+      a.trackName.localeCompare(b.trackName),
+  );
+
+  for (let i = 0; i < Math.min(TOP_N, tracks.length); i++) {
+    tracks[i].rank = i + 1;
+  }
+
+  return tracks.slice(0, TOP_N);
 }
 
 export function buildDaily(
@@ -280,6 +395,23 @@ export function buildDaily(
     dailyByYear[year][date] = (dailyByYear[year][date] ?? 0) + 1;
   }
   return dailyByYear;
+}
+
+type CoverableTrack = {
+  trackName: string;
+  artistName: string;
+  coverUrl: string | null;
+  coverSource: "caa" | "itunes" | "override" | null;
+};
+
+function applyCoverToTrack(
+  track: CoverableTrack,
+  coverMap: Map<string, CoverResolution>,
+): void {
+  const key = `${track.trackName.toLowerCase()}|||${track.artistName.toLowerCase()}`;
+  const resolved = coverMap.get(key);
+  track.coverUrl = resolved?.url ?? null;
+  track.coverSource = resolved?.source ?? null;
 }
 
 export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<void> {
@@ -298,6 +430,8 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
 
     const daily = buildDaily(rows);
     const charts = buildCharts(rows);
+    const longevity = buildLongevity(rows, { window: "all" });
+    const longevity52weeks = buildLongevity(rows, { window: "52weeks" });
 
     // Resolve album covers for unique tracks across all chart weeks
     const cache = loadCache();
@@ -306,15 +440,22 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
       cache,
       { refreshItunes: opts.refreshCovers },
     );
+    // Resolve covers for longevity tracks too (may include older tracks
+    // outside the 52-week window); dedupes by track key with chart tracks.
+    await resolveAllCovers(longevity, cache, {
+      refreshItunes: opts.refreshCovers,
+    });
+    await resolveAllCovers(longevity52weeks, cache, {
+      refreshItunes: opts.refreshCovers,
+    });
     applyOverrides(coverMap, loadOverrides());
     for (const week of charts.weeks) {
       for (const track of week.tracks) {
-        const key = `${track.trackName.toLowerCase()}|||${track.artistName.toLowerCase()}`;
-        const resolved = coverMap.get(key);
-        track.coverUrl = resolved?.url ?? null;
-        track.coverSource = resolved?.source ?? null;
+        applyCoverToTrack(track, coverMap);
       }
     }
+    for (const track of longevity) applyCoverToTrack(track, coverMap);
+    for (const track of longevity52weeks) applyCoverToTrack(track, coverMap);
     saveCache(cache);
 
     mkdirSync(OUT_DIR, { recursive: true });
@@ -323,6 +464,18 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
     writeFileSync(
       join(OUT_DIR, "charts.json"),
       JSON.stringify(charts, null, 2),
+    );
+    writeFileSync(
+      join(OUT_DIR, "longevity.json"),
+      JSON.stringify(
+        {
+          tracks: longevity,
+          tracks52weeks: longevity52weeks,
+          generatedAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      ),
     );
 
     const allChartTracks = charts.weeks.flatMap((w) => w.tracks);
@@ -335,10 +488,15 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
       },
       {} as Record<string, number>,
     );
+    const longevityCoverCount = longevity.filter((t) => t.coverUrl).length;
+    const longevity52CoverCount = longevity52weeks.filter((t) => t.coverUrl).length;
     console.log(
       `Generated daily.json (${Object.keys(daily).length} years) and charts.json (${charts.weeks.length} weeks, Top ${TOP_N} per week, ${coverCount} covers) in ${OUT_DIR}`,
     );
     console.log(`  cover sources: ${JSON.stringify(sourceCounts)}`);
+    console.log(
+      `  longevity.json (all: ${longevity.length} tracks, ${longevityCoverCount} covers; 52w: ${longevity52weeks.length} tracks, ${longevity52CoverCount} covers)`,
+    );
   } finally {
     db.close();
   }

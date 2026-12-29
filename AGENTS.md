@@ -19,9 +19,9 @@ All code stays in `heavy-rotation`; the backend repo holds only private data fil
 
 ## Repo structure
 ```
-docs/plan.md          # planning doc (gitignored, append-only Build History)
-docs/future-ideas.md  # future ideas + Done section
-docs/deploy-key-setup.md  # deploy key setup instructions (local, gitignored)
+  docs/00-plan.md          # planning doc (gitignored, append-only Build History)
+  docs/03-deploy-key-setup.md  # deploy key setup instructions (local, gitignored)
+  docs/04-future-ideas.md  # future ideas + Done section
 .env / .env.example   # env vars (gitignored)
 .gitignore
 mise.toml
@@ -85,7 +85,7 @@ public/
 - Most-frequent album/release_mbid aggregation per (week, track) in `generate.ts`.
 - Svelte 5 runes only (`$state`, `$derived`, `$props`, `mount()`). No router/chart/icon libs. `onclick={...}` not `on:click={...}`.
 - Pure UTC calendar math for all date grid calculations (`new Date(\`${dateStr}T00:00:00Z\`)` and `getUTC*` / `setUTCDate`). Never parse `YYYY-MM-DD` without `Z`.
-- `docs/plan.md` is gitignored and append-only — never erase past plans/decisions; add new dated entries under "Build History".
+- `docs/00-plan.md` is gitignored and append-only — never erase past plans/decisions; add new dated entries under "Build History".
 
 ## GitHub Actions (`.github/workflows/deploy.yml`)
 - Schedule: daily at 18:00 UTC + `workflow_dispatch` manual trigger
@@ -95,5 +95,6 @@ public/
 - Live site: `https://carliehamilton.github.io/heavy-rotation/`
 
 ## Docs & Plan
-- `docs/plan.md` — append-only planning doc. Never erase past plans/decisions. When work is completed or a decision changes, add a new dated entry under "Build History" at the end of the file.
-- `docs/future-ideas.md` — parking lot for ideas + ✅ Done section of completed features.
+- `docs/00-plan.md` — append-only planning doc. Never erase past plans/decisions. When work is completed or a decision changes, add a new dated entry under "Build History" at the end of the file.
+- `docs/04-future-ideas.md` — parking lot for ideas + ✅ Done section of completed features.
+- New docs in `docs/` incrementally start with a number (e.g. `00-plan.md`, `01-audit-fixes.md`, ...) so they stay ordered.
