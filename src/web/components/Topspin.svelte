@@ -66,7 +66,7 @@
     <div>
       <h1 class="text-2xl font-semibold text-zinc-100">Topspin</h1>
       <p class="text-zinc-400 text-sm mt-1">
-        {view === "weekly" ? "Weekly Top 30 Tracks" : "Longevity — Tracks on chart the longest"}
+        {view === "weekly" ? "Weekly Top 10 Tracks" : "Longevity — Tracks on chart the longest"}
       </p>
     </div>
 
