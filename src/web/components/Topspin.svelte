@@ -142,7 +142,7 @@
               <th class="w-32 text-zinc-500 text-xs uppercase tracking-wider py-4 px-4 text-center">#</th>
               <th class="w-20 text-zinc-500 text-xs uppercase tracking-wider py-4 px-4 text-center">Cover</th>
               <th class="text-zinc-500 text-xs uppercase tracking-wider py-4 px-4">Track</th>
-              <th class="w-16 text-zinc-500 text-xs uppercase tracking-wider py-4 px-4 text-right">Plays</th>
+              <th class="w-24 text-zinc-500 text-xs uppercase tracking-wider py-4 px-4 text-right">Plays</th>
               <th class="w-44 text-zinc-500 text-xs uppercase tracking-wider py-4 px-4">Chart Info</th>
             </tr>
           </thead>
@@ -216,7 +216,7 @@
               <th class="w-20 text-zinc-500 text-xs uppercase tracking-wider py-4 px-4 text-center">Cover</th>
               <th class="text-zinc-500 text-xs uppercase tracking-wider py-4 px-4">Track</th>
               <th class="w-24 text-zinc-500 text-xs uppercase tracking-wider py-4 px-4 text-right">Weeks</th>
-              <th class="text-zinc-500 text-xs uppercase tracking-wider py-4 px-4">Chart Info</th>
+              <th class="w-52 text-zinc-500 text-xs uppercase tracking-wider py-4 px-4">Chart Info</th>
             </tr>
           </thead>
           <tbody>
@@ -259,7 +259,7 @@
                     {/if}
                   </div>
                   {#if track.firstWeek && track.lastWeek}
-                    <div class="mt-1 text-xs text-zinc-500">
+                    <div class="mt-1 text-xs text-zinc-500 whitespace-nowrap">
                       {track.firstWeek} → {track.lastWeek}
                     </div>
                   {/if}

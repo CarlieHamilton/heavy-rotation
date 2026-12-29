@@ -2,7 +2,7 @@ name: Sync, Generate & Deploy
 
 on:
   schedule:
-    - cron: "50 22 * * *"
+    - cron: "33 18 * * *"
   workflow_dispatch:
 
   push:
