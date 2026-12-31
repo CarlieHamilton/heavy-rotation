@@ -42,6 +42,9 @@
                 {track.plays}
               </td>
               <td class="py-4 px-4 text-sm border-l border-zinc-800/50">
+                {#if track.peakRank}
+                  <div class="text-xs text-zinc-500 whitespace-nowrap">Peak #{track.peakRank}</div>
+                {/if}
                 {#if track.firstPlayed && track.lastPlayed}
                   <div class="text-xs text-zinc-500 whitespace-nowrap">
                     {track.firstPlayed} → {track.lastPlayed}

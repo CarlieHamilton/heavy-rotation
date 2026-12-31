@@ -54,6 +54,7 @@ export interface ArtistTopTrack {
   plays: number;
   firstPlayed?: string | null;
   lastPlayed?: string | null;
+  peakRank?: number | null;
 }
 
 export interface ArtistEntry {

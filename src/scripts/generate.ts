@@ -127,6 +127,7 @@ export type ArtistTopTrack = {
   plays: number;
   firstPlayed: string | null;
   lastPlayed: string | null;
+  peakRank: number | null;
 };
 
 export type ArtistEntry = {
@@ -526,6 +527,7 @@ function buildArtistTopTracks(
       plays: agg.plays,
       firstPlayed: formatBrisbaneDate(agg.firstTs),
       lastPlayed: formatBrisbaneDate(agg.lastTs),
+      peakRank: null,
     });
   }
 
@@ -657,6 +659,21 @@ export async function generate(opts: { refreshCovers?: boolean; limit?: number; 
     for (const track of longevity52weeks) artistKeys.add(track.artistName.toLowerCase());
 
     const artists = buildArtists(rows, { artistKeys });
+
+    const peakByTrack = new Map<string, number>();
+    for (const week of charts.weeks) {
+      for (const t of week.tracks) {
+        const key = `${t.trackName.toLowerCase()}|||${t.artistName.toLowerCase()}`;
+        const prev = peakByTrack.get(key);
+        if (prev === undefined || t.rank < prev) peakByTrack.set(key, t.rank);
+      }
+    }
+    for (const a of Object.values(artists)) {
+      for (const t of [...a.tracks, ...a.tracks52weeks]) {
+        t.peakRank = peakByTrack.get(`${t.trackName.toLowerCase()}|||${t.artistName.toLowerCase()}`) ?? null;
+      }
+    }
+
     const allArtistTracks = Object.values(artists).flatMap((a) => [
       ...a.tracks,
       ...a.tracks52weeks,
