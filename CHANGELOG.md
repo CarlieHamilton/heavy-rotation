@@ -3,6 +3,7 @@
 Notable features and updates to Heavy Rotation, newest first.
 
 ## 2026-12-31
+- Added Topspin Artist View: clicking a cover or track in Weekly/Longevity opens a per-artist Top 10 (All Time and Last 52 Weeks by play count) with hash routing for special-character artist names
 - Added Spotify Extended Streaming History importer — imports pre-cutoff listening history with track start-time normalization, duplicate filtering, and `--dry-run` support
 
 ## 2026-12-30
