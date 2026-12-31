@@ -47,3 +47,21 @@ export function deltaBadgeClass(delta: string): string {
   }
   return "bg-zinc-800/80 text-zinc-400 border-zinc-700/60";
 }
+
+export function wkLabel(n: number): string {
+  return n === 1 ? "wk" : "wks";
+}
+
+export function rowClass(rank: number): string {
+  if (rank === 1) {
+    return "border-b border-zinc-800/50 hover:bg-zinc-800/30 transition-colors bg-emerald-500/5";
+  }
+  return "border-b border-zinc-800/50 hover:bg-zinc-800/30 transition-colors";
+}
+
+export function toggleButtonClass(active: boolean): string {
+  if (active) {
+    return "px-4 py-1.5 rounded-lg text-sm font-medium bg-zinc-800 text-zinc-100 border border-zinc-600";
+  }
+  return "px-4 py-1.5 rounded-lg text-sm font-medium bg-transparent text-zinc-400 border border-transparent hover:bg-zinc-800/30 hover:text-zinc-200";
+}
