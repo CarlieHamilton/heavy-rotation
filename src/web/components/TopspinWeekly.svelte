@@ -4,7 +4,13 @@
   import CoverArt from "./CoverArt.svelte";
   import TrackMeta from "./TrackMeta.svelte";
 
-  let { week }: { week?: ChartWeek } = $props();
+  let {
+    week,
+    onSelectArtist,
+  }: {
+    week?: ChartWeek;
+    onSelectArtist?: (artistName: string) => void;
+  } = $props();
 </script>
 
 {#if week && week.tracks.length > 0}
@@ -33,17 +39,43 @@
                   </div>
                 </div>
               </td>
-              <td class="py-4 px-2 text-center align-middle">
+               <td class="py-4 px-2 text-center align-middle">
                 <div class="flex items-center justify-center">
-                  <CoverArt coverUrl={track.coverUrl} />
+                  {#if onSelectArtist}
+                    <button
+                      type="button"
+                      class="block leading-none cursor-pointer bg-transparent border-0 p-0 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                      aria-label={`View top tracks for ${track.artistName}`}
+                      onclick={() => onSelectArtist(track.artistName)}
+                    >
+                      <CoverArt coverUrl={track.coverUrl} />
+                    </button>
+                  {:else}
+                    <CoverArt coverUrl={track.coverUrl} />
+                  {/if}
                 </div>
               </td>
               <td class="py-4 px-4">
-                <TrackMeta
-                  trackName={track.trackName}
-                  artistName={track.artistName}
-                  albumName={track.albumName}
-                />
+                {#if onSelectArtist}
+                  <button
+                    type="button"
+                    class="block w-full text-left cursor-pointer bg-transparent border-0 p-0 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                    aria-label={`View top tracks for ${track.artistName}`}
+                    onclick={() => onSelectArtist(track.artistName)}
+                  >
+                    <TrackMeta
+                      trackName={track.trackName}
+                      artistName={track.artistName}
+                      albumName={track.albumName}
+                    />
+                  </button>
+                {:else}
+                  <TrackMeta
+                    trackName={track.trackName}
+                    artistName={track.artistName}
+                    albumName={track.albumName}
+                  />
+                {/if}
               </td>
               <td class="py-4 px-4 font-mono tabular-nums text-zinc-100 text-right border-l border-zinc-800/50">
                 {track.plays}

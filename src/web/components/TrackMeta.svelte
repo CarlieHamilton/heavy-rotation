@@ -6,12 +6,12 @@
   }: {
     trackName: string;
     artistName: string;
-    albumName?: string;
+    albumName?: string | null;
   } = $props();
 </script>
 
-<div class="text-zinc-100 font-medium">{trackName}</div>
-<div class="text-sm text-zinc-400">{artistName}</div>
+<span class="block text-zinc-100 font-medium">{trackName}</span>
+<span class="block text-sm text-zinc-400">{artistName}</span>
 {#if albumName}
-  <div class="text-xs text-zinc-500">{albumName}</div>
+  <span class="block text-xs text-zinc-500">{albumName}</span>
 {/if}
