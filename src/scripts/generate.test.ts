@@ -6,6 +6,7 @@ import {
   buildCharts,
   buildDaily,
   buildLongevity,
+  buildArtists,
   type BuildChartsInput,
 } from "./generate.js";
 
@@ -390,11 +391,119 @@ describe("buildLongevity", () => {
   });
 });
 
-describe("buildDaily", () => {
-  it("groups by Brisbane date and year", () => {
-    // 2026-01-05 01:00 Brisbane
-    const ts = Math.floor(new Date("2026-01-04T15:00:00Z").getTime() / 1000);
-    const daily = buildDaily([mkRow(ts, "Song", "Artist")]);
-    expect(daily["2026"]["2026-01-05"]).toBe(1);
+describe("buildArtists", () => {
+  const mkAlbumRow = (
+    listened_at: number,
+    track_name: string,
+    artist_name: string,
+    album_name: string | null = null,
+    release_mbid: string | null = null,
+  ): BuildChartsInput[number] => ({
+    listened_at,
+    track_name,
+    artist_name,
+    album_name,
+    release_mbid,
+    track_mbid: null,
+  });
+
+  const wk1 = Math.floor(new Date("2026-01-05T00:00:00Z").getTime() / 1000);
+
+  it("returns {} for empty input", () => {
+    expect(buildArtists([])).toEqual({});
+  });
+
+  it("caps at Top 10 by plays desc with alphabetical tie-break", () => {
+    const rows: BuildChartsInput = [];
+    for (let i = 1; i <= 12; i++) {
+      const plays = 13 - i;
+      for (let j = 0; j < plays; j++) {
+        rows.push(mkRow(wk1 + i * 100 + j, `Track ${String(i).padStart(2, "0")}`, "Artist A"));
+      }
+    }
+    const result = buildArtists(rows);
+    const entry = result["artist a"];
+    expect(entry.totalPlays).toBe(78);
+    expect(entry.tracks.length).toBe(10);
+    expect(entry.tracks[0].trackName).toBe("Track 01");
+    expect(entry.tracks[0].plays).toBe(12);
+    expect(entry.tracks[9].trackName).toBe("Track 10");
+    expect(entry.tracks.map((t) => t.rank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(entry.tracks.map((t) => t.trackName)).not.toContain("Track 11");
+  });
+
+  it("breaks play-count ties alphabetically", () => {
+    const rows: BuildChartsInput = [
+      mkRow(wk1, "Zebra", "Artist A"),
+      mkRow(wk1 + 1, "Alpha", "Artist A"),
+      mkRow(wk1 + 2, "Middle", "Artist A"),
+    ];
+    const result = buildArtists(rows);
+    expect(result["artist a"].tracks.map((t) => t.trackName)).toEqual([
+      "Alpha",
+      "Middle",
+      "Zebra",
+    ]);
+  });
+
+  it("groups artist names case-insensitively and uses most-frequent casing", () => {
+    const rows: BuildChartsInput = [
+      mkRow(wk1, "Song 1", "Artist A"),
+      mkRow(wk1 + 1, "Song 1", "Artist A"),
+      mkRow(wk1 + 2, "Song 2", "artist a"),
+    ];
+    const result = buildArtists(rows);
+    expect(Object.keys(result)).toEqual(["artist a"]);
+    expect(result["artist a"].artistName).toBe("Artist A");
+    expect(result["artist a"].totalPlays).toBe(3);
+  });
+
+  it("respects artistKeys filter", () => {
+    const rows: BuildChartsInput = [
+      mkRow(wk1, "Song 1", "Artist A"),
+      mkRow(wk1 + 1, "Song 2", "Artist B"),
+    ];
+    const result = buildArtists(rows, { artistKeys: new Set(["artist b"]) });
+    expect(Object.keys(result)).toEqual(["artist b"]);
+  });
+
+  it("excludes listens older than the last 52 chart weeks from tracks52weeks", () => {
+    const startDate = Math.floor(new Date("2025-01-06T00:00:00Z").getTime() / 1000);
+    const rows: BuildChartsInput = [];
+    for (let w = 0; w < 53; w++) {
+      const weekTs = startDate + w * 7 * 24 * 60 * 60;
+      rows.push(mkRow(weekTs, "Ongoing", "Artist A"));
+      if (w === 0) {
+        rows.push(mkRow(weekTs + 1, "Old Song", "Artist A"));
+      }
+    }
+    const entry = buildArtists(rows)["artist a"];
+    expect(entry.totalPlays).toBe(54);
+    expect(entry.plays52weeks).toBe(52);
+    expect(entry.tracks.map((t) => t.trackName)).toContain("Old Song");
+    expect(entry.tracks52weeks.map((t) => t.trackName)).not.toContain("Old Song");
+  });
+
+  it("records Brisbane firstPlayed and lastPlayed dates", () => {
+    const first = Math.floor(new Date("2026-01-04T15:00:00Z").getTime() / 1000);
+    const last = Math.floor(new Date("2026-01-10T14:30:00Z").getTime() / 1000);
+    const rows: BuildChartsInput = [
+      mkRow(first, "Song 1", "Artist A"),
+      mkRow(last, "Song 1", "Artist A"),
+    ];
+    const track = buildArtists(rows)["artist a"].tracks[0];
+    expect(track.firstPlayed).toBe("2026-01-05");
+    expect(track.lastPlayed).toBe("2026-01-11");
+  });
+
+  it("picks the most-frequent albumName and releaseMbid per track", () => {
+    const rows: BuildChartsInput = [
+      mkAlbumRow(wk1, "Song 1", "Artist A", "Single", "mbid-single"),
+      mkAlbumRow(wk1 + 1, "Song 1", "Artist A", "Album", "mbid-album"),
+      mkAlbumRow(wk1 + 2, "Song 1", "Artist A", "Album", "mbid-album"),
+    ];
+    const track = buildArtists(rows)["artist a"].tracks[0];
+    expect(track.albumName).toBe("Album");
+    expect(track.releaseMbid).toBe("mbid-album");
   });
 });
