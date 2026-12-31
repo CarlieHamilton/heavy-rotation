@@ -19,7 +19,6 @@ All code stays in `heavy-rotation`; the backend repo holds only private data fil
 
 ## Repo structure
 ```
-  docs/00-logs.md          # release log (gitignored, append-only dated summaries)
   docs/00-plan.md          # legacy planning doc (gitignored, initial plan, do not update)
   docs/03-deploy-key-setup.md  # deploy key setup instructions (local, gitignored)
   docs/04-future-ideas.md  # future ideas + Done section
@@ -57,6 +56,7 @@ src/
     types.ts             # DailyData, ChartsData, ChartWeek, ChartTrack
 public/
   data/           # gitignored — generated daily.json + charts.json
+assets/
   screenshots/    # README screenshots (beatmap.png, topspin.png)
 .github/
   workflows/deploy.yml  # scheduled + manual deploy: sync -> generate -> build -> Pages -> push DB+cache to backend
@@ -86,7 +86,7 @@ public/
 - Most-frequent album/release_mbid aggregation per (week, track) in `generate.ts`.
 - Svelte 5 runes only (`$state`, `$derived`, `$props`, `mount()`). No router/chart/icon libs. `onclick={...}` not `on:click={...}`.
 - Pure UTC calendar math for all date grid calculations (`new Date(\`${dateStr}T00:00:00Z\`)` and `getUTC*` / `setUTCDate`). Never parse `YYYY-MM-DD` without `Z`.
-- `docs/00-logs.md` is gitignored and append-only — add a new dated release-log entry summarizing each completed feature. Do **not** update `docs/00-plan.md`.
+- `CHANGELOG.md` is public and git-tracked — add a new dated release-log entry summarizing each completed feature. Do **not** update `docs/00-plan.md`.
 
 ## GitHub Actions (`.github/workflows/deploy.yml`)
 - Schedule: daily at 18:00 UTC + `workflow_dispatch` manual trigger
@@ -96,7 +96,7 @@ public/
 - Live site: `https://carliehamilton.github.io/heavy-rotation/`
 
 ## Docs & Plan
-- `docs/00-logs.md` — append-only release log. When a feature is completed, add a dated entry summarizing what was built and any data/rollout changes.
+- `CHANGELOG.md` — public, git-tracked release log at the repo root (newest first). Add a dated entry when a feature is completed; keep entries high-level and free of private/local details.
 - `docs/00-plan.md` — legacy planning doc (historical reference only — do **not** update).
 - `docs/04-future-ideas.md` — parking lot for ideas + ✅ Done section of completed features.
 - New docs in `docs/` incrementally start with a number (e.g. `00-plan.md`, `01-audit-fixes.md`, ...) so they stay ordered.

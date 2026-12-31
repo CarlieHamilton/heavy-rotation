@@ -8,7 +8,7 @@ A personal music listening dashboard built on 10+ years of listening history
 
 | Beatmap 🟩 | Topspin 📈 |
 |---|---
-| ![Beatmap heatmap](public/screenshots/beatmap.png) | ![Topspin weekly chart](public/screenshots/topspin.png) |
+| ![Beatmap heatmap](assets/screenshots/beatmap.png) | ![Topspin weekly chart](assets/screenshots/topspin.png) |
 
 - **Beatmap** — a GitHub-style heatmap of how many songs you played each day.
 - **Topspin** — a weekly Top 10 chart with rank movement, streaks, and peak ranks, plus album cover art.
