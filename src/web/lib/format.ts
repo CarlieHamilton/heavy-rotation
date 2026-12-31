@@ -65,3 +65,24 @@ export function toggleButtonClass(active: boolean): string {
   }
   return "px-4 py-1.5 rounded-lg text-sm font-medium bg-transparent text-zinc-400 border border-transparent hover:bg-zinc-800/30 hover:text-zinc-200";
 }
+
+const ARTIST_HASH_PREFIX = "#/topspin/artist/";
+
+export function artistKeyOf(artistName: string): string {
+  return artistName.toLowerCase();
+}
+
+export function artistRouteHash(artistName: string): string {
+  return `${ARTIST_HASH_PREFIX}${encodeURIComponent(artistKeyOf(artistName))}`;
+}
+
+export function parseArtistKeyFromHash(hash: string): string | null {
+  if (!hash.startsWith(ARTIST_HASH_PREFIX)) return null;
+  const raw = hash.slice(ARTIST_HASH_PREFIX.length);
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw).toLowerCase();
+  } catch {
+    return null;
+  }
+}

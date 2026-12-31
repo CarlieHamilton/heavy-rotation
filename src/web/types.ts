@@ -44,4 +44,30 @@ export interface LongevityData {
   generatedAt?: string;
 }
 
+export interface ArtistTopTrack {
+  rank: number;
+  trackName: string;
+  artistName: string;
+  albumName?: string | null;
+  coverUrl?: string | null;
+  coverSource?: "caa" | "itunes" | "override" | null;
+  plays: number;
+  firstPlayed?: string | null;
+  lastPlayed?: string | null;
+}
+
+export interface ArtistEntry {
+  artistKey: string;
+  artistName: string;
+  totalPlays: number;
+  plays52weeks: number;
+  tracks: ArtistTopTrack[];
+  tracks52weeks: ArtistTopTrack[];
+}
+
+export interface ArtistsData {
+  artists: Record<string, ArtistEntry>;
+  generatedAt?: string;
+}
+
 export type ActiveTab = "beatmap" | "topspin";
