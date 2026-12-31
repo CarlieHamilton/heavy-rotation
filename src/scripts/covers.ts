@@ -161,12 +161,16 @@ export async function resolveAllCovers(
 
   // Dedup keys
   const unique: Array<CoverLookupInput & { coverUrl: string | null }> = [];
-  const seen = new Set<string>();
+  const indexByKey = new Map<string, number>();
   for (const track of tracks) {
     const key = `${track.trackName.toLowerCase()}|||${track.artistName.toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push(track);
+    const idx = indexByKey.get(key);
+    if (idx === undefined) {
+      indexByKey.set(key, unique.length);
+      unique.push(track);
+    } else if (!unique[idx].releaseMbid && track.releaseMbid) {
+      unique[idx] = track;
+    }
   }
 
   const concurrency = Math.max(1, opts.concurrency ?? 4);

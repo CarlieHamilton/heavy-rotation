@@ -455,6 +455,7 @@ function buildArtistTopTracks(
 ): ArtistTopTrack[] {
   type TrackAgg = {
     trackName: string;
+    trackNameCounts: Map<string, number>;
     plays: number;
     firstTs: number;
     lastTs: number;
@@ -468,6 +469,7 @@ function buildArtistTopTracks(
     const albumKey = `${row.album_name ?? ""}|||${row.release_mbid ?? ""}`;
     const existing = byTrack.get(tk);
     if (existing) {
+      existing.trackNameCounts.set(row.track_name, (existing.trackNameCounts.get(row.track_name) ?? 0) + 1);
       existing.plays++;
       if (row.listened_at < existing.firstTs) existing.firstTs = row.listened_at;
       if (row.listened_at > existing.lastTs) existing.lastTs = row.listened_at;
@@ -488,8 +490,11 @@ function buildArtistTopTracks(
         releaseMbid: row.release_mbid,
         count: 1,
       });
+      const tnc = new Map<string, number>();
+      tnc.set(row.track_name, 1);
       byTrack.set(tk, {
         trackName: row.track_name,
+        trackNameCounts: tnc,
         plays: 1,
         firstTs: row.listened_at,
         lastTs: row.listened_at,
@@ -501,6 +506,7 @@ function buildArtistTopTracks(
   const tracks: ArtistTopTrack[] = [];
 
   for (const agg of byTrack.values()) {
+    agg.trackName = pickMostFrequentString(agg.trackNameCounts, agg.trackName);
     let best: { albumName: string | null; releaseMbid: string | null; count: number } | null = null;
     for (const entry of agg.albumCounts.values()) {
       if (!best || entry.count > best.count) {
