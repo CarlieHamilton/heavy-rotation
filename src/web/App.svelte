@@ -2,22 +2,27 @@
   import { onMount } from "svelte";
   import Beatmap from "./components/Beatmap.svelte";
   import Topspin from "./components/Topspin.svelte";
-  import type { DailyData, ChartsData, ActiveTab, LongevityData } from "./types.js";
+  import type { DailyData, ChartsData, ActiveTab, LongevityData, ArtistsData } from "./types.js";
+  import { artistRouteHash, parseArtistKeyFromHash } from "./lib/format.js";
 
   let tab = $state<ActiveTab>("beatmap");
 
   let daily = $state<DailyData | null>(null);
   let charts = $state<ChartsData | null>(null);
   let longevity = $state<LongevityData | null>(null);
+  let artists = $state<ArtistsData | null>(null);
+  let selectedArtistKey = $state<string | null>(null);
   let loading = $state(true);
   let error = $state<string | null>(null);
 
   function setTabFromHash() {
     const hash = window.location.hash;
-    if (hash === "#/topspin") {
+    if (hash.startsWith("#/topspin")) {
       tab = "topspin";
+      selectedArtistKey = parseArtistKeyFromHash(hash);
     } else {
       tab = "beatmap";
+      selectedArtistKey = null;
     }
   }
 
@@ -25,10 +30,11 @@
     try {
       loading = true;
       error = null;
-      const [dailyRes, chartsRes, longevityRes] = await Promise.all([
+      const [dailyRes, chartsRes, longevityRes, artistsRes] = await Promise.all([
         fetch(`${import.meta.env.BASE_URL}data/daily.json`),
         fetch(`${import.meta.env.BASE_URL}data/charts.json`),
         fetch(`${import.meta.env.BASE_URL}data/longevity.json`),
+        fetch(`${import.meta.env.BASE_URL}data/artists.json`),
       ]);
       if (!dailyRes.ok || !chartsRes.ok || !longevityRes.ok) {
         throw new Error("Failed to load data — run `npm run generate` first");
@@ -36,6 +42,7 @@
       daily = await dailyRes.json();
       charts = await chartsRes.json();
       longevity = await longevityRes.json();
+      if (artistsRes.ok) artists = await artistsRes.json();
     } catch (err) {
       error = err instanceof Error ? err.message : "Unknown error";
     } finally {
@@ -100,7 +107,14 @@
       {#if tab === "beatmap"}
         <Beatmap data={daily!} />
       {:else}
-        <Topspin data={charts!} longevity={longevity ?? undefined} />
+        <Topspin
+          data={charts!}
+          longevity={longevity ?? undefined}
+          artists={artists ?? undefined}
+          {selectedArtistKey}
+          onSelectArtist={(artistName) => { window.location.hash = artistRouteHash(artistName); }}
+          onCloseArtist={() => { window.location.hash = "#/topspin"; }}
+        />
       {/if}
     {/if}
   </main>

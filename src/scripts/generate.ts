@@ -8,13 +8,15 @@ const OUT_DIR = join(process.cwd(), "public", "data");
 const TOP_N = 10;
 const MAX_WEEKS = 52;
 
+const _brisbaneFmt = new Intl.DateTimeFormat("en-CA", {
+  timeZone: config.timezone,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 export function formatBrisbaneDate(ts: number): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: config.timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date(ts * 1000));
+  return _brisbaneFmt.format(new Date(ts * 1000));
 }
 
 export function getMondayKey(ts: number): string {
@@ -111,6 +113,34 @@ type LongevityTrack = {
 
 type LongevityData = {
   tracks: LongevityTrack[];
+  generatedAt: string;
+};
+
+export type ArtistTopTrack = {
+  rank: number;
+  trackName: string;
+  artistName: string;
+  albumName: string | null;
+  releaseMbid: string | null;
+  coverUrl: string | null;
+  coverSource: "caa" | "itunes" | "override" | null;
+  plays: number;
+  firstPlayed: string | null;
+  lastPlayed: string | null;
+  peakRank: number | null;
+};
+
+export type ArtistEntry = {
+  artistKey: string;
+  artistName: string;
+  totalPlays: number;
+  plays52weeks: number;
+  tracks: ArtistTopTrack[];
+  tracks52weeks: ArtistTopTrack[];
+};
+
+export type ArtistsData = {
+  artists: Record<string, ArtistEntry>;
   generatedAt: string;
 };
 
@@ -410,6 +440,166 @@ function buildLongevityTracks(
   return tracks.slice(0, TOP_N);
 }
 
+function pickMostFrequentString(counts: Map<string, number>, fallback: string): string {
+  let best = fallback;
+  let bestCount = -1;
+  for (const [value, count] of counts) {
+    if (count > bestCount || (count === bestCount && value.localeCompare(best) < 0)) {
+      best = value;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+function buildArtistTopTracks(
+  artistRows: BuildChartsInput,
+  displayArtistName: string,
+): ArtistTopTrack[] {
+  type TrackAgg = {
+    trackName: string;
+    trackNameCounts: Map<string, number>;
+    plays: number;
+    firstTs: number;
+    lastTs: number;
+    albumCounts: Map<string, { albumName: string | null; releaseMbid: string | null; count: number }>;
+  };
+
+  const byTrack = new Map<string, TrackAgg>();
+
+  for (const row of artistRows) {
+    const tk = row.track_name.toLowerCase();
+    const albumKey = `${row.album_name ?? ""}|||${row.release_mbid ?? ""}`;
+    const existing = byTrack.get(tk);
+    if (existing) {
+      existing.trackNameCounts.set(row.track_name, (existing.trackNameCounts.get(row.track_name) ?? 0) + 1);
+      existing.plays++;
+      if (row.listened_at < existing.firstTs) existing.firstTs = row.listened_at;
+      if (row.listened_at > existing.lastTs) existing.lastTs = row.listened_at;
+      const entry = existing.albumCounts.get(albumKey);
+      if (entry) {
+        entry.count++;
+      } else {
+        existing.albumCounts.set(albumKey, {
+          albumName: row.album_name,
+          releaseMbid: row.release_mbid,
+          count: 1,
+        });
+      }
+    } else {
+      const albumCounts = new Map<string, { albumName: string | null; releaseMbid: string | null; count: number }>();
+      albumCounts.set(albumKey, {
+        albumName: row.album_name,
+        releaseMbid: row.release_mbid,
+        count: 1,
+      });
+      const tnc = new Map<string, number>();
+      tnc.set(row.track_name, 1);
+      byTrack.set(tk, {
+        trackName: row.track_name,
+        trackNameCounts: tnc,
+        plays: 1,
+        firstTs: row.listened_at,
+        lastTs: row.listened_at,
+        albumCounts,
+      });
+    }
+  }
+
+  const tracks: ArtistTopTrack[] = [];
+
+  for (const agg of byTrack.values()) {
+    agg.trackName = pickMostFrequentString(agg.trackNameCounts, agg.trackName);
+    let best: { albumName: string | null; releaseMbid: string | null; count: number } | null = null;
+    for (const entry of agg.albumCounts.values()) {
+      if (!best || entry.count > best.count) {
+        best = entry;
+      }
+    }
+    tracks.push({
+      rank: 0,
+      trackName: agg.trackName,
+      artistName: displayArtistName,
+      albumName: best?.albumName ?? null,
+      releaseMbid: best?.releaseMbid ?? null,
+      coverUrl: null,
+      coverSource: null,
+      plays: agg.plays,
+      firstPlayed: formatBrisbaneDate(agg.firstTs),
+      lastPlayed: formatBrisbaneDate(agg.lastTs),
+      peakRank: null,
+    });
+  }
+
+  tracks.sort(
+    (a, b) =>
+      b.plays - a.plays ||
+      a.trackName.localeCompare(b.trackName),
+  );
+
+  const top = tracks.slice(0, TOP_N);
+  for (let i = 0; i < top.length; i++) {
+    top[i].rank = i + 1;
+  }
+  return top;
+}
+
+export function buildArtists(
+  rows: BuildChartsInput,
+  opts: { artistKeys?: Set<string> } = {},
+): Record<string, ArtistEntry> {
+  if (rows.length === 0) return {};
+
+  const weekSet = new Set<string>();
+  for (const row of rows) {
+    weekSet.add(getMondayKey(row.listened_at));
+  }
+  const last52WeekKeys = new Set(Array.from(weekSet).sort().slice(-MAX_WEEKS));
+
+  const rowsByArtist = new Map<string, BuildChartsInput>();
+  const casingByArtist = new Map<string, Map<string, number>>();
+
+  for (const row of rows) {
+    const artistKey = row.artist_name.toLowerCase();
+    if (opts.artistKeys && !opts.artistKeys.has(artistKey)) continue;
+
+    const bucket = rowsByArtist.get(artistKey);
+    if (bucket) {
+      bucket.push(row);
+    } else {
+      rowsByArtist.set(artistKey, [row]);
+    }
+
+    let casingCounts = casingByArtist.get(artistKey);
+    if (!casingCounts) {
+      casingCounts = new Map();
+      casingByArtist.set(artistKey, casingCounts);
+    }
+    casingCounts.set(row.artist_name, (casingCounts.get(row.artist_name) ?? 0) + 1);
+  }
+
+  const artists: Record<string, ArtistEntry> = {};
+  const sortedKeys = Array.from(rowsByArtist.keys()).sort();
+
+  for (const artistKey of sortedKeys) {
+    const artistRows = rowsByArtist.get(artistKey)!;
+    const casingCounts = casingByArtist.get(artistKey)!;
+    const displayArtistName = pickMostFrequentString(casingCounts, artistRows[0].artist_name);
+    const artistRows52 = artistRows.filter((row) => last52WeekKeys.has(getMondayKey(row.listened_at)));
+
+    artists[artistKey] = {
+      artistKey,
+      artistName: displayArtistName,
+      totalPlays: artistRows.length,
+      plays52weeks: artistRows52.length,
+      tracks: buildArtistTopTracks(artistRows, displayArtistName),
+      tracks52weeks: buildArtistTopTracks(artistRows52, displayArtistName),
+    };
+  }
+
+  return artists;
+}
+
 export function buildDaily(
   rows: BuildChartsInput,
 ): Record<string, Record<string, number>> {
@@ -440,14 +630,16 @@ function applyCoverToTrack(
   track.coverSource = resolved?.source ?? null;
 }
 
-export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<void> {
+export async function generate(opts: { refreshCovers?: boolean; limit?: number; dryRun?: boolean } = {}): Promise<void> {
   const db = openDb(config.dbPath);
+  const t0 = Date.now();
   try {
-    const rows = db
+    let rows = db
       .prepare(
         "SELECT listened_at, track_name, artist_name, album_name, release_mbid, track_mbid FROM listens ORDER BY listened_at ASC",
       )
       .all() as BuildChartsInput;
+    if (opts.limit) rows = rows.slice(0, opts.limit);
 
     if (rows.length === 0) {
       console.log("No listens to generate from.");
@@ -459,21 +651,54 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
     const longevity = buildLongevity(rows, { window: "all" });
     const longevity52weeks = buildLongevity(rows, { window: "52weeks" });
 
-    // Resolve album covers for unique tracks across all chart weeks
+    const artistKeys = new Set<string>();
+    for (const week of charts.weeks) {
+      for (const track of week.tracks) artistKeys.add(track.artistName.toLowerCase());
+    }
+    for (const track of longevity) artistKeys.add(track.artistName.toLowerCase());
+    for (const track of longevity52weeks) artistKeys.add(track.artistName.toLowerCase());
+
+    const artists = buildArtists(rows, { artistKeys });
+
+    const peakByTrack = new Map<string, number>();
+    for (const week of charts.weeks) {
+      for (const t of week.tracks) {
+        const key = `${t.trackName.toLowerCase()}|||${t.artistName.toLowerCase()}`;
+        const prev = peakByTrack.get(key);
+        if (prev === undefined || t.rank < prev) peakByTrack.set(key, t.rank);
+      }
+    }
+    for (const a of Object.values(artists)) {
+      for (const t of [...a.tracks, ...a.tracks52weeks]) {
+        t.peakRank = peakByTrack.get(`${t.trackName.toLowerCase()}|||${t.artistName.toLowerCase()}`) ?? null;
+      }
+    }
+
+    const allArtistTracks = Object.values(artists).flatMap((a) => [
+      ...a.tracks,
+      ...a.tracks52weeks,
+    ]);
+
+    if (opts.dryRun) {
+      console.log(`[generate] dry-run: ${rows.length} listens, ${Object.keys(artists).length} artists, ${allArtistTracks.length} artist tracks`);
+      return;
+    }
+
+    // Resolve album covers once across weekly charts, longevity, and artist top tracks
+    // so every track shares a single deduped coverMap (and longevity tracks outside the
+    // 52-week weekly chart actually receive their resolved covers).
     const cache = loadCache();
+    console.log("[generate] resolving covers...");
     const coverMap = await resolveAllCovers(
-      charts.weeks.flatMap((w) => w.tracks),
+      [
+        ...charts.weeks.flatMap((w) => w.tracks),
+        ...longevity,
+        ...longevity52weeks,
+        ...allArtistTracks,
+      ],
       cache,
       { refreshItunes: opts.refreshCovers },
     );
-    // Resolve covers for longevity tracks too (may include older tracks
-    // outside the 52-week window); dedupes by track key with chart tracks.
-    await resolveAllCovers(longevity, cache, {
-      refreshItunes: opts.refreshCovers,
-    });
-    await resolveAllCovers(longevity52weeks, cache, {
-      refreshItunes: opts.refreshCovers,
-    });
     applyOverrides(coverMap, loadOverrides());
     for (const week of charts.weeks) {
       for (const track of week.tracks) {
@@ -482,7 +707,10 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
     }
     for (const track of longevity) applyCoverToTrack(track, coverMap);
     for (const track of longevity52weeks) applyCoverToTrack(track, coverMap);
+    for (const track of allArtistTracks) applyCoverToTrack(track, coverMap);
     saveCache(cache);
+    console.log(`[generate] build stage ${Date.now()-t0}ms`);
+    console.log("[generate] writing output files...");
 
     mkdirSync(OUT_DIR, { recursive: true });
 
@@ -503,7 +731,19 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
         2,
       ),
     );
+    writeFileSync(
+      join(OUT_DIR, "artists.json"),
+      JSON.stringify(
+        {
+          artists,
+          generatedAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      ),
+    );
 
+    console.log(`[generate] total ${Date.now()-t0}ms`);
     const allChartTracks = charts.weeks.flatMap((w) => w.tracks);
     const coverCount = allChartTracks.filter((t) => t.coverUrl).length;
     const sourceCounts = allChartTracks.reduce(
@@ -516,12 +756,17 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
     );
     const longevityCoverCount = longevity.filter((t) => t.coverUrl).length;
     const longevity52CoverCount = longevity52weeks.filter((t) => t.coverUrl).length;
+    const artistCount = Object.keys(artists).length;
+    const artistCoverCount = allArtistTracks.filter((t) => t.coverUrl).length;
     console.log(
       `Generated daily.json (${Object.keys(daily).length} years) and charts.json (${charts.weeks.length} weeks, Top ${TOP_N} per week, ${coverCount} covers) in ${OUT_DIR}`,
     );
     console.log(`  cover sources: ${JSON.stringify(sourceCounts)}`);
     console.log(
       `  longevity.json (all: ${longevity.length} tracks, ${longevityCoverCount} covers; 52w: ${longevity52weeks.length} tracks, ${longevity52CoverCount} covers)`,
+    );
+    console.log(
+      `  artists.json (${artistCount} artists, ${allArtistTracks.length} track entries, ${artistCoverCount} covers)`,
     );
   } finally {
     db.close();
@@ -530,6 +775,9 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
 
 if (import.meta.main) {
   const refreshCovers = process.argv.includes("--refresh-covers");
-  await generate({ refreshCovers });
+  const dryRun = process.argv.includes("--dry-run");
+  const limitArg = process.argv.find((a) => a.startsWith("--limit="));
+  const limit = limitArg ? Number(limitArg.split("=")[1]) : undefined;
+  await generate({ refreshCovers, dryRun, limit });
   process.exit(0);
 }

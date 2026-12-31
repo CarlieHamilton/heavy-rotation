@@ -53,17 +53,20 @@ async function fetchWithRetry(url: string, maxRetries = 3): Promise<Response> {
   let lastError: unknown;
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     await throttle();
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
       const res = await fetch(url, {
         headers: { "User-Agent": "heavy-rotation/1.0 (personal use)" },
         signal: controller.signal,
       });
-      clearTimeout(timeoutId);
       if (res.status === 429) {
         const retryAfter = res.headers.get("Retry-After");
-        const delay = retryAfter ? parseInt(retryAfter, 10) * 1000 : 2000 * (attempt + 1);
+        const parsed = retryAfter ? parseInt(retryAfter, 10) : NaN;
+        const delay = Number.isFinite(parsed)
+          ? Math.min(Math.max(parsed * 1000, 1000), 60000)
+          : 2000 * (attempt + 1);
+        lastError = new Error(`HTTP 429`);
         await new Promise((resolve) => setTimeout(resolve, delay));
         continue;
       }
@@ -71,6 +74,8 @@ async function fetchWithRetry(url: string, maxRetries = 3): Promise<Response> {
     } catch (err) {
       lastError = err;
       await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
   throw lastError;
@@ -114,7 +119,10 @@ async function lookupItunes(
   const url = `${ITUNES_BASE}?term=${term}&entity=song&limit=10`;
   const res = await fetchWithRetry(url);
   if (!res.ok) return null;
-  const data = (await res.json()) as {
+  const data = (await Promise.race([
+    res.json(),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("body timeout")), FETCH_TIMEOUT_MS)),
+  ])) as {
     results?: Array<{
       trackName?: string;
       artistName?: string;
@@ -147,17 +155,32 @@ async function lookupItunes(
 export async function resolveAllCovers(
   tracks: Array<CoverLookupInput & { coverUrl: string | null }>,
   cache: CoverCache,
-  opts: { refreshItunes?: boolean } = {},
+  opts: { refreshItunes?: boolean; concurrency?: number } = {},
 ): Promise<Map<string, CoverResolution>> {
   const resolved = new Map<string, CoverResolution>();
 
+  // Dedup keys
+  const unique: Array<CoverLookupInput & { coverUrl: string | null }> = [];
+  const indexByKey = new Map<string, number>();
   for (const track of tracks) {
     const key = `${track.trackName.toLowerCase()}|||${track.artistName.toLowerCase()}`;
-    if (resolved.has(key)) continue;
+    const idx = indexByKey.get(key);
+    if (idx === undefined) {
+      indexByKey.set(key, unique.length);
+      unique.push(track);
+    } else if (!unique[idx].releaseMbid && track.releaseMbid) {
+      unique[idx] = track;
+    }
+  }
 
+  const concurrency = Math.max(1, opts.concurrency ?? 4);
+  let done = 0;
+  const total = unique.length;
+
+  async function processTrack(track: CoverLookupInput & { coverUrl: string | null }) {
+    const key = `${track.trackName.toLowerCase()}|||${track.artistName.toLowerCase()}`;
     let url: string | null = null;
     let source: CoverSource = null;
-
     try {
       if (track.releaseMbid) {
         const cacheKey = `caa:${track.releaseMbid}`;
@@ -186,9 +209,23 @@ export async function resolveAllCovers(
       url = null;
       source = null;
     }
-
     resolved.set(key, { url, source });
+    done++;
+    if (done % 25 === 0) saveCache(cache);
+    if (done % 10 === 0 || done === total) {
+      console.log(`[covers] ${done}/${total}`);
+    }
   }
+
+  // bounded concurrency
+  let idx = 0;
+  async function worker() {
+    while (idx < unique.length) {
+      const i = idx++;
+      await processTrack(unique[i]);
+    }
+  }
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
   return resolved;
 }
