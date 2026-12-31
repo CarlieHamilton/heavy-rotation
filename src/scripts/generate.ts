@@ -8,13 +8,15 @@ const OUT_DIR = join(process.cwd(), "public", "data");
 const TOP_N = 10;
 const MAX_WEEKS = 52;
 
+const _brisbaneFmt = new Intl.DateTimeFormat("en-CA", {
+  timeZone: config.timezone,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 export function formatBrisbaneDate(ts: number): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: config.timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date(ts * 1000));
+  return _brisbaneFmt.format(new Date(ts * 1000));
 }
 
 export function getMondayKey(ts: number): string {
@@ -626,14 +628,16 @@ function applyCoverToTrack(
   track.coverSource = resolved?.source ?? null;
 }
 
-export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<void> {
+export async function generate(opts: { refreshCovers?: boolean; limit?: number; dryRun?: boolean } = {}): Promise<void> {
   const db = openDb(config.dbPath);
+  const t0 = Date.now();
   try {
-    const rows = db
+    let rows = db
       .prepare(
         "SELECT listened_at, track_name, artist_name, album_name, release_mbid, track_mbid FROM listens ORDER BY listened_at ASC",
       )
       .all() as BuildChartsInput;
+    if (opts.limit) rows = rows.slice(0, opts.limit);
 
     if (rows.length === 0) {
       console.log("No listens to generate from.");
@@ -657,6 +661,11 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
       ...a.tracks,
       ...a.tracks52weeks,
     ]);
+
+    if (opts.dryRun) {
+      console.log(`[generate] dry-run: ${rows.length} listens, ${Object.keys(artists).length} artists, ${allArtistTracks.length} artist tracks`);
+      return;
+    }
 
     // Resolve album covers once across weekly charts, longevity, and artist top tracks
     // so every track shares a single deduped coverMap (and longevity tracks outside the
@@ -683,6 +692,7 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
     for (const track of longevity52weeks) applyCoverToTrack(track, coverMap);
     for (const track of allArtistTracks) applyCoverToTrack(track, coverMap);
     saveCache(cache);
+    console.log(`[generate] build stage ${Date.now()-t0}ms`);
     console.log("[generate] writing output files...");
 
     mkdirSync(OUT_DIR, { recursive: true });
@@ -716,6 +726,7 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
       ),
     );
 
+    console.log(`[generate] total ${Date.now()-t0}ms`);
     const allChartTracks = charts.weeks.flatMap((w) => w.tracks);
     const coverCount = allChartTracks.filter((t) => t.coverUrl).length;
     const sourceCounts = allChartTracks.reduce(
@@ -747,6 +758,9 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
 
 if (import.meta.main) {
   const refreshCovers = process.argv.includes("--refresh-covers");
-  await generate({ refreshCovers });
+  const dryRun = process.argv.includes("--dry-run");
+  const limitArg = process.argv.find((a) => a.startsWith("--limit="));
+  const limit = limitArg ? Number(limitArg.split("=")[1]) : undefined;
+  await generate({ refreshCovers, dryRun, limit });
   process.exit(0);
 }
