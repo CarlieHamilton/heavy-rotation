@@ -656,6 +656,7 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
     // so every track shares a single deduped coverMap (and longevity tracks outside the
     // 52-week weekly chart actually receive their resolved covers).
     const cache = loadCache();
+    console.log("[generate] resolving covers...");
     const coverMap = await resolveAllCovers(
       [
         ...charts.weeks.flatMap((w) => w.tracks),
@@ -676,6 +677,7 @@ export async function generate(opts: { refreshCovers?: boolean } = {}): Promise<
     for (const track of longevity52weeks) applyCoverToTrack(track, coverMap);
     for (const track of allArtistTracks) applyCoverToTrack(track, coverMap);
     saveCache(cache);
+    console.log("[generate] writing output files...");
 
     mkdirSync(OUT_DIR, { recursive: true });
 

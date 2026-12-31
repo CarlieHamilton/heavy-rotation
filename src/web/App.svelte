@@ -36,13 +36,13 @@
         fetch(`${import.meta.env.BASE_URL}data/longevity.json`),
         fetch(`${import.meta.env.BASE_URL}data/artists.json`),
       ]);
-      if (!dailyRes.ok || !chartsRes.ok || !longevityRes.ok || !artistsRes.ok) {
+      if (!dailyRes.ok || !chartsRes.ok || !longevityRes.ok) {
         throw new Error("Failed to load data — run `npm run generate` first");
       }
       daily = await dailyRes.json();
       charts = await chartsRes.json();
       longevity = await longevityRes.json();
-      artists = await artistsRes.json();
+      if (artistsRes.ok) artists = await artistsRes.json();
     } catch (err) {
       error = err instanceof Error ? err.message : "Unknown error";
     } finally {
