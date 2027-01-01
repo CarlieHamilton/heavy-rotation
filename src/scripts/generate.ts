@@ -8,6 +8,8 @@ import { loadCache, resolveAllCovers, saveCache, loadOverrides, applyOverrides, 
 const OUT_DIR = join(process.cwd(), "public", "data");
 const TOP_N = 10;
 const MAX_WEEKS = 52;
+const RECENT_ARTIST_WINDOW_DAYS = 14;
+const ARTIST_IMAGE_CAP = 300;
 
 const _brisbaneFmt = new Intl.DateTimeFormat("en-CA", {
   timeZone: config.timezone,
@@ -887,6 +889,13 @@ export async function generate(opts: { refreshCovers?: boolean; limit?: number; 
       }
     }
 
+    const { trackState } = aggregateChartData(rows, { usePeakRankTiebreak: true });
+    const peakMap = new Map<string, { peakRank: number; weeksOnChart: number }>();
+    for (const [tk, state] of trackState) {
+      peakMap.set(tk, { peakRank: state.peakRank, weeksOnChart: state.weeksOnChart });
+    }
+    const dailyDetail = buildDailyDetail(rows, peakMap);
+
     const allArtistTracks = Object.values(artists).flatMap((a) => [
       ...a.tracks,
       ...a.tracks52weeks,
@@ -900,6 +909,12 @@ export async function generate(opts: { refreshCovers?: boolean; limit?: number; 
     // Resolve album covers once across weekly charts, longevity, and artist top tracks
     // so every track shares a single deduped coverMap (and longevity tracks outside the
     // 52-week weekly chart actually receive their resolved covers).
+    const topTracks = Object.values(dailyDetail).flatMap((d) => (d.topTrack ? [d.topTrack] : []));
+
+    // Resolve album covers once across weekly charts, longevity, artist top tracks,
+    // and per-day top tracks so every track shares a single deduped coverMap (and
+    // longevity tracks outside the 52-week weekly chart actually receive their
+    // resolved covers).
     const cache = loadCache();
     console.log("[generate] resolving covers...");
     const coverMap = await resolveAllCovers(
@@ -908,6 +923,7 @@ export async function generate(opts: { refreshCovers?: boolean; limit?: number; 
         ...longevity,
         ...longevity52weeks,
         ...allArtistTracks,
+        ...topTracks,
       ],
       cache,
       { refreshItunes: opts.refreshCovers },
@@ -921,7 +937,68 @@ export async function generate(opts: { refreshCovers?: boolean; limit?: number; 
     for (const track of longevity) applyCoverToTrack(track, coverMap);
     for (const track of longevity52weeks) applyCoverToTrack(track, coverMap);
     for (const track of allArtistTracks) applyCoverToTrack(track, coverMap);
+    for (const track of topTracks) applyCoverToTrack(track, coverMap);
     saveCache(cache);
+
+    // Artist images: cache-first for all days (backfilled history is picked up),
+    // network lookups only for the recent window, with a hard count-based cap.
+    const latestTs = rows.reduce((max, r) => Math.max(max, r.listened_at), 0);
+    const latestDate = formatBrisbaneDate(latestTs);
+    const recentDates = new Set(
+      Object.keys(dailyDetail).filter((date) => date >= addDays(latestDate, -(RECENT_ARTIST_WINDOW_DAYS - 1))),
+    );
+
+    const artistCache = new Map<string, string | null>();
+    for (const [key, entry] of Object.entries(cache)) {
+      if (key.startsWith("itunes:artist:")) artistCache.set(key.slice("itunes:artist:".length), entry.url);
+    }
+
+    const needingByKey = new Map<string, string>();
+    const cachedArtistImages = new Map<string, string | null>();
+    let settledNulls = 0;
+    let historicalMissing = 0;
+    for (const detail of Object.values(dailyDetail)) {
+      if (!detail.topArtist) continue;
+      const key = detail.topArtist.artistName.toLowerCase();
+      const cached = artistCache.get(key);
+      if (cached !== undefined) {
+        cachedArtistImages.set(key, cached);
+        if (cached === null) {
+          settledNulls++;
+          if (recentDates.has(detail.date)) needingByKey.set(key, detail.topArtist.artistName);
+        }
+      } else if (recentDates.has(detail.date)) {
+        needingByKey.set(key, detail.topArtist.artistName);
+      } else {
+        historicalMissing++;
+      }
+    }
+
+    const needingKeys = Array.from(needingByKey.keys());
+    const toResolve = needingKeys.slice(0, ARTIST_IMAGE_CAP);
+    const deferredArtists = needingKeys.length - toResolve.length;
+    if (deferredArtists > 0) {
+      console.log(
+        `[generate] artist image cap (${ARTIST_IMAGE_CAP}) reached; deferring ${deferredArtists} artist(s) to manual backfill`,
+      );
+    }
+    if (toResolve.length > 0) {
+      const results = await resolveArtistImages(
+        toResolve.map((k) => needingByKey.get(k)!),
+        cache,
+      );
+      for (const [key, res] of results) cachedArtistImages.set(key, res.url);
+    }
+    for (const detail of Object.values(dailyDetail)) {
+      if (!detail.topArtist) continue;
+      const url = cachedArtistImages.get(detail.topArtist.artistName.toLowerCase());
+      if (url !== undefined) detail.topArtist.artistImageUrl = url;
+    }
+    const withArtistImage = Object.values(dailyDetail).filter((d) => d.topArtist?.artistImageUrl).length;
+    console.log(
+      `[generate] artist images: ${withArtistImage} resolved, ${historicalMissing} historical pending (backfill), ${settledNulls} settled null, ${deferredArtists} deferred by cap`,
+    );
+
     console.log(`[generate] build stage ${Date.now()-t0}ms`);
     console.log("[generate] writing output files...");
 
@@ -954,6 +1031,11 @@ export async function generate(opts: { refreshCovers?: boolean; limit?: number; 
         null,
         2,
       ),
+    );
+    writeFileSync(join(OUT_DIR, "daily-detail.json"), JSON.stringify(dailyDetail, null, 2));
+    const withTopTrack = Object.values(dailyDetail).filter((d) => d.topTrack).length;
+    console.log(
+      `Generated daily-detail.json (${Object.keys(dailyDetail).length} days, ${withTopTrack} with top song) in ${OUT_DIR}`,
     );
 
     console.log(`[generate] total ${Date.now()-t0}ms`);
