@@ -71,4 +71,22 @@ export interface ArtistsData {
   generatedAt?: string;
 }
 
-export type ActiveTab = "beatmap" | "topspin";
+export interface DayDetail {
+  date: string;
+  topTrack?: {
+    trackName: string;
+    artistName: string;
+    albumName: string | null;
+    releaseMbid: string | null;
+    plays: number;
+    coverUrl: string | null;
+    coverSource: "caa" | "itunes" | "override" | null;
+  };
+  topArtist?: {
+    artistName: string;
+    plays: number;
+    artistImageUrl: string | null;
+  };
+}
+
+export type DailyDetailData = Record<string, DayDetail>;
