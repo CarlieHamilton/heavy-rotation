@@ -638,7 +638,7 @@ function artistNameMatches(candidate: string | undefined, target: string): boole
 }
 
 export async function lookupArtistImage(artistName: string): Promise<string | null> {
-  const url = `${ITUNES_SEARCH_BASE}?term=${encodeURIComponent(artistName)}&entity=artist&limit=10`;
+  const url = `${ITUNES_SEARCH_BASE}?term=${encodeURIComponent(artistName)}&entity=musicArtist&limit=10`;
   const res = await fetchWithRetry(url);
   if (!res.ok) return null;
   const data = (await Promise.race([
