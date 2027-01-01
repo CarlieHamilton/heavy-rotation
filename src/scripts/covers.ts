@@ -17,7 +17,7 @@ export interface CoverResolution {
   source: CoverSource;
 }
 
-type CoverCache = Record<string, { url: string | null; fetchedAt: number }>;
+export type CoverCache = Record<string, { url: string | null; fetchedAt: number }>;
 
 let lastRequestTime = 0;
 
@@ -44,7 +44,7 @@ export function saveCache(cache: CoverCache): void {
   writeFileSync(coverCachePath, JSON.stringify(cache, null, 2));
 }
 
-async function throttle(): Promise<void> {
+export async function throttle(): Promise<void> {
   const now = Date.now();
   const elapsed = now - lastRequestTime;
   if (elapsed < MIN_INTERVAL_MS) {
@@ -53,7 +53,7 @@ async function throttle(): Promise<void> {
   lastRequestTime = Date.now();
 }
 
-async function fetchWithRetry(url: string, maxRetries = 3): Promise<Response> {
+export async function fetchWithRetry(url: string, maxRetries = 3): Promise<Response> {
   let lastError: unknown;
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     await throttle();
