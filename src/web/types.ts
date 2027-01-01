@@ -90,3 +90,5 @@ export interface DayDetail {
 }
 
 export type DailyDetailData = Record<string, DayDetail>;
+
+export type ActiveTab = "beatmap" | "topspin";
