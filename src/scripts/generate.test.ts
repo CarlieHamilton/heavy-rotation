@@ -7,6 +7,8 @@ import {
   buildDaily,
   buildLongevity,
   buildArtists,
+  buildDailyDetail,
+  keyOf,
   type BuildChartsInput,
 } from "./generate.js";
 
@@ -505,5 +507,148 @@ describe("buildArtists", () => {
     const track = buildArtists(rows)["artist a"].tracks[0];
     expect(track.albumName).toBe("Album");
     expect(track.releaseMbid).toBe("mbid-album");
+  });
+});
+
+describe("buildDailyDetail", () => {
+  const ts = Math.floor(new Date("2026-01-05T12:00:00Z").getTime() / 1000);
+  const ts2 = Math.floor(new Date("2026-01-06T12:00:00Z").getTime() / 1000);
+
+  const mkRowWithAlbum = (
+    listened_at: number,
+    track_name: string,
+    artist_name: string,
+    album_name: string | null,
+    release_mbid: string | null,
+  ): BuildChartsInput[number] => ({
+    listened_at,
+    track_name,
+    artist_name,
+    album_name,
+    release_mbid,
+    track_mbid: null,
+  });
+
+  it("returns {} for empty input", () => {
+    expect(buildDailyDetail([])).toEqual({});
+  });
+
+  it("emits only dates that have plays", () => {
+    const rows: BuildChartsInput = [
+      mkRow(ts, "Song A", "Artist X"),
+      mkRow(ts2, "Song B", "Artist Y"),
+    ];
+    const detail = buildDailyDetail(rows);
+    expect(Object.keys(detail).sort()).toEqual(["2026-01-05", "2026-01-06"]);
+    // 2026-01-07 has no rows, so it must not be emitted
+    expect(detail["2026-01-07"]).toBeUndefined();
+  });
+
+  it("picks the most-played track and most-played artist for the date", () => {
+    const rows: BuildChartsInput = [
+      mkRow(ts, "Song A", "Artist X"),
+      mkRow(ts, "Song A", "Artist X"),
+      mkRow(ts, "Song A", "Artist X"),
+      mkRow(ts, "Song B", "Artist Y"),
+      mkRow(ts, "Song C", "Artist X"),
+    ];
+    const day = buildDailyDetail(rows)["2026-01-05"];
+    expect(day.topTrack?.trackName).toBe("Song A");
+    expect(day.topTrack?.plays).toBe(3);
+    expect(day.topArtist?.artistName).toBe("Artist X");
+    expect(day.topArtist?.plays).toBe(4);
+  });
+
+  it("preserves original artist casing via most-frequent spelling", () => {
+    const rows: BuildChartsInput = [
+      mkRow(ts, "Song 1", "Artist A"),
+      mkRow(ts, "Song 2", "Artist A"),
+      mkRow(ts, "Song 3", "artist a"),
+    ];
+    const day = buildDailyDetail(rows)["2026-01-05"];
+    expect(day.topArtist?.artistName).toBe("Artist A");
+  });
+
+  it("picks the most-frequent albumName and releaseMbid per track", () => {
+    const rows: BuildChartsInput = [
+      mkRowWithAlbum(ts, "Song 1", "Artist A", "Single", "mbid-single"),
+      mkRowWithAlbum(ts, "Song 1", "Artist A", "Album", "mbid-album"),
+      mkRowWithAlbum(ts, "Song 1", "Artist A", "Album", "mbid-album"),
+    ];
+    const day = buildDailyDetail(rows)["2026-01-05"];
+    expect(day.topTrack?.albumName).toBe("Album");
+    expect(day.topTrack?.releaseMbid).toBe("mbid-album");
+  });
+
+  it("tie-breaks songs by peak rank → weeks on chart → alphabetically", () => {
+    const rows: BuildChartsInput = [
+      mkRow(ts, "Alpha", "Artist"),
+      mkRow(ts, "Alpha", "Artist"),
+      mkRow(ts, "Zulu", "Artist"),
+      mkRow(ts, "Zulu", "Artist"),
+      mkRow(ts, "Beta", "Artist"),
+      mkRow(ts, "Beta", "Artist"),
+      mkRow(ts, "Beta", "Artist"),
+      mkRow(ts, "Gamma", "Artist"),
+      mkRow(ts, "Gamma", "Artist"),
+      mkRow(ts, "Gamma", "Artist"),
+    ];
+
+    // Beta and Gamma tied on plays and peak; Beta wins on more weeksOnChart.
+    // Alpha/Zulu have fewer plays so are irrelevant.
+    const peakMap = new Map([
+      [keyOf("Beta", "Artist"), { peakRank: 1, weeksOnChart: 5 }],
+      [keyOf("Gamma", "Artist"), { peakRank: 1, weeksOnChart: 2 }],
+    ]);
+    const day = buildDailyDetail(rows, peakMap)["2026-01-05"];
+    expect(day.topTrack?.trackName).toBe("Beta");
+    expect(day.topTrack?.plays).toBe(3);
+  });
+
+  it("falls back to alphabetical when play, peak and weeks all tie", () => {
+    const rows: BuildChartsInput = [
+      mkRow(ts, "Zulu", "Artist"),
+      mkRow(ts, "Zulu", "Artist"),
+      mkRow(ts, "Alpha", "Artist"),
+      mkRow(ts, "Alpha", "Artist"),
+    ];
+    const peakMap = new Map([
+      [keyOf("Alpha", "Artist"), { peakRank: 99999, weeksOnChart: 0 }],
+      [keyOf("Zulu", "Artist"), { peakRank: 99999, weeksOnChart: 0 }],
+    ]);
+    const day = buildDailyDetail(rows, peakMap)["2026-01-05"];
+    expect(day.topTrack?.trackName).toBe("Alpha");
+  });
+
+  it("prefers a charted track over a non-charted one on a tie", () => {
+    const rows: BuildChartsInput = [
+      mkRow(ts, "NonCharted", "Artist"),
+      mkRow(ts, "NonCharted", "Artist"),
+      mkRow(ts, "Charted", "Artist"),
+      mkRow(ts, "Charted", "Artist"),
+    ];
+    const peakMap = new Map([[keyOf("Charted", "Artist"), { peakRank: 3, weeksOnChart: 1 }]]);
+    const day = buildDailyDetail(rows, peakMap)["2026-01-05"];
+    expect(day.topTrack?.trackName).toBe("Charted");
+  });
+
+  it("tie-breaks artists by plays then alphabetically", () => {
+    const rows: BuildChartsInput = [
+      mkRow(ts, "Song 1", "Zebra"),
+      mkRow(ts, "Song 2", "Zebra"),
+      mkRow(ts, "Song 3", "Alpha"),
+      mkRow(ts, "Song 4", "Alpha"),
+    ];
+    const day = buildDailyDetail(rows)["2026-01-05"];
+    expect(day.topArtist?.artistName).toBe("Alpha");
+    expect(day.topArtist?.plays).toBe(2);
+  });
+
+  it("leaves cover fields null on the generated payload", () => {
+    const rows: BuildChartsInput = [mkRow(ts, "Song A", "Artist X")];
+    const day = buildDailyDetail(rows)["2026-01-05"];
+    expect(day.topTrack?.coverUrl).toBeNull();
+    expect(day.topTrack?.coverSource).toBeNull();
+    expect(day.topArtist?.artistImageUrl).toBeNull();
   });
 });
