@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   loadCache,
   saveCache,
@@ -7,8 +10,24 @@ import {
   type CoverLookupInput,
 } from "./covers.js";
 
-const COVER_CACHE_PATH = "data/cover-cache.json";
+let tempDir: string;
+let tempCachePath: string;
 
+beforeEach(() => {
+  vi.restoreAllMocks();
+  tempDir = mkdtempSync(join(tmpdir(), "covers-test-"));
+  tempCachePath = join(tempDir, "cover-cache.json");
+  process.env.COVER_CACHE_PATH = tempCachePath;
+});
+
+afterEach(() => {
+  delete process.env.COVER_CACHE_PATH;
+  try {
+    rmSync(tempDir, { recursive: true, force: true });
+  } catch {
+    // ignore
+  }
+});
 const baseTrack: CoverLookupInput & { coverUrl: string | null } = {
   trackName: "Song A",
   artistName: "Artist X",
@@ -16,19 +35,6 @@ const baseTrack: CoverLookupInput & { coverUrl: string | null } = {
   releaseMbid: null,
   coverUrl: null,
 };
-
-beforeEach(() => {
-  vi.restoreAllMocks();
-});
-
-afterEach(() => {
-  try {
-    // eslint-disable-next-line no-eval
-    void require("node:fs").rmSync(COVER_CACHE_PATH, { force: true });
-  } catch {
-    // ignore
-  }
-});
 
 describe("cover cache", () => {
   it("loadCache returns {} when file missing", () => {

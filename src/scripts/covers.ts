@@ -1,7 +1,9 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-const COVER_CACHE_PATH = join(process.cwd(), "data", "cover-cache.json");
+export function getCoverCachePath(): string {
+  return process.env.COVER_CACHE_PATH ?? join(process.cwd(), "data", "cover-cache.json");
+}
 const COVER_OVERRIDES_PATH = join(process.cwd(), "data", "cover-overrides.json");
 const CAA_BASE = "https://coverartarchive.org";
 const ITUNES_BASE = "https://itunes.apple.com/search";
@@ -27,17 +29,19 @@ export interface CoverLookupInput {
 }
 
 export function loadCache(): CoverCache {
-  if (!existsSync(COVER_CACHE_PATH)) return {};
+  const coverCachePath = getCoverCachePath();
+  if (!existsSync(coverCachePath)) return {};
   try {
-    return JSON.parse(readFileSync(COVER_CACHE_PATH, "utf8")) as CoverCache;
+    return JSON.parse(readFileSync(coverCachePath, "utf8")) as CoverCache;
   } catch {
     return {};
   }
 }
 
 export function saveCache(cache: CoverCache): void {
-  mkdirSync(dirname(COVER_CACHE_PATH), { recursive: true });
-  writeFileSync(COVER_CACHE_PATH, JSON.stringify(cache, null, 2));
+  const coverCachePath = getCoverCachePath();
+  mkdirSync(dirname(coverCachePath), { recursive: true });
+  writeFileSync(coverCachePath, JSON.stringify(cache, null, 2));
 }
 
 async function throttle(): Promise<void> {
