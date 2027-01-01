@@ -99,4 +99,5 @@ assets/
 - `CHANGELOG.md` — public, git-tracked release log at the repo root (newest first). Add a dated entry when a feature is completed; keep entries high-level and free of private/local details.
 - `docs/00-plan.md` — legacy planning doc (historical reference only — do **not** update).
 - `docs/04-future-ideas.md` — parking lot for ideas + ✅ Done section of completed features.
-- New docs in `docs/` incrementally start with a number (e.g. `00-plan.md`, `01-audit-fixes.md`, ...) so they stay ordered.
+- `docs/plan-template.md` — template for new plans. Copy it to `docs/NN-<slug>.md` (next free number), fill in the metadata and sections, then delete the template guidance before sharing.
+- New work plans in `docs/` incrementally start with a number (e.g. `15-foo.md`) so they stay ordered; the template itself is unnumbered.
