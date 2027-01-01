@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { DayDetail, DailyDetailData } from "../web/types.js";
 import { config } from "../config.js";
 import { openDb } from "../db.js";
 import { loadCache, resolveAllCovers, saveCache, loadOverrides, applyOverrides, type CoverResolution } from "./covers.js";
@@ -440,7 +441,7 @@ function buildLongevityTracks(
   return tracks.slice(0, TOP_N);
 }
 
-function pickMostFrequentString(counts: Map<string, number>, fallback: string): string {
+export function pickMostFrequentString(counts: Map<string, number>, fallback: string): string {
   let best = fallback;
   let bestCount = -1;
   for (const [value, count] of counts) {
@@ -611,6 +612,137 @@ export function buildDaily(
     dailyByYear[year][date] = (dailyByYear[year][date] ?? 0) + 1;
   }
   return dailyByYear;
+}
+
+export function buildDailyDetail(
+  rows: BuildChartsInput,
+  peakMap?: Map<string, { peakRank: number; weeksOnChart: number }>,
+): DailyDetailData {
+  if (rows.length === 0) return {};
+
+  type AlbumEntry = { albumName: string | null; releaseMbid: string | null; count: number };
+
+  type TrackAgg = {
+    trackNameCounts: Map<string, number>;
+    artistNameCounts: Map<string, number>;
+    plays: number;
+    albumCounts: Map<string, AlbumEntry>;
+  };
+  type ArtistAgg = {
+    plays: number;
+    nameCounts: Map<string, number>;
+  };
+
+  const detail: DailyDetailData = {};
+  const rowsByDate = new Map<string, BuildChartsInput>();
+  for (const row of rows) {
+    const date = formatBrisbaneDate(row.listened_at);
+    const bucket = rowsByDate.get(date);
+    if (bucket) bucket.push(row);
+    else rowsByDate.set(date, [row]);
+  }
+
+  for (const [date, dateRows] of rowsByDate) {
+    const trackAgg = new Map<string, TrackAgg>();
+    const artistAgg = new Map<string, ArtistAgg>();
+
+    for (const row of dateRows) {
+      const tk = keyOf(row.track_name, row.artist_name);
+      const trackBucket = trackAgg.get(tk);
+      if (trackBucket) {
+        trackBucket.plays++;
+        trackBucket.trackNameCounts.set(row.track_name, (trackBucket.trackNameCounts.get(row.track_name) ?? 0) + 1);
+        trackBucket.artistNameCounts.set(row.artist_name, (trackBucket.artistNameCounts.get(row.artist_name) ?? 0) + 1);
+        const albumKey = `${row.album_name ?? ""}|||${row.release_mbid ?? ""}`;
+        const entry = trackBucket.albumCounts.get(albumKey);
+        if (entry) entry.count++;
+        else trackBucket.albumCounts.set(albumKey, {
+          albumName: row.album_name,
+          releaseMbid: row.release_mbid,
+          count: 1,
+        });
+      } else {
+        const albumCounts = new Map<string, AlbumEntry>();
+        albumCounts.set(`${row.album_name ?? ""}|||${row.release_mbid ?? ""}`, {
+          albumName: row.album_name,
+          releaseMbid: row.release_mbid,
+          count: 1,
+        });
+        const nameCounts = new Map<string, number>();
+        nameCounts.set(row.track_name, 1);
+        const artistCounts = new Map<string, number>();
+        artistCounts.set(row.artist_name, 1);
+        trackAgg.set(tk, {
+          trackNameCounts: nameCounts,
+          artistNameCounts: artistCounts,
+          plays: 1,
+          albumCounts,
+        });
+      }
+
+      const artistKey = row.artist_name.toLowerCase();
+      const artistBucket = artistAgg.get(artistKey);
+      if (artistBucket) {
+        artistBucket.plays++;
+        artistBucket.nameCounts.set(row.artist_name, (artistBucket.nameCounts.get(row.artist_name) ?? 0) + 1);
+      } else {
+        const nameCounts = new Map<string, number>();
+        nameCounts.set(row.artist_name, 1);
+        artistAgg.set(artistKey, { plays: 1, nameCounts });
+      }
+    }
+
+    let bestTrack: { key: string; agg: TrackAgg; state: { peakRank: number; weeksOnChart: number } } | null = null;
+    for (const [tk, agg] of trackAgg) {
+      const state = peakMap?.get(tk) ?? { peakRank: 99999, weeksOnChart: 0 };
+      if (
+        !bestTrack ||
+        agg.plays > bestTrack.agg.plays ||
+        (agg.plays === bestTrack.agg.plays &&
+          (state.peakRank < bestTrack.state.peakRank ||
+            (state.peakRank === bestTrack.state.peakRank &&
+              (state.weeksOnChart > bestTrack.state.weeksOnChart ||
+                (state.weeksOnChart === bestTrack.state.weeksOnChart && tk.localeCompare(bestTrack.key) < 0)))))
+      ) {
+        bestTrack = { key: tk, agg, state };
+      }
+    }
+
+    let bestArtist: { key: string; agg: ArtistAgg } | null = null;
+    for (const [ak, agg] of artistAgg) {
+      if (!bestArtist || agg.plays > bestArtist.agg.plays || (agg.plays === bestArtist.agg.plays && ak.localeCompare(bestArtist.key) < 0)) {
+        bestArtist = { key: ak, agg };
+      }
+    }
+
+    const day: DayDetail = { date };
+    if (bestTrack) {
+      const albumCounts = [...bestTrack.agg.albumCounts.values()];
+      let bestAlbum: AlbumEntry | null = null;
+      for (const entry of albumCounts) {
+        if (!bestAlbum || entry.count > bestAlbum.count) bestAlbum = entry;
+      }
+      day.topTrack = {
+        trackName: pickMostFrequentString(bestTrack.agg.trackNameCounts, bestTrack.key),
+        artistName: pickMostFrequentString(bestTrack.agg.artistNameCounts, bestTrack.key),
+        albumName: bestAlbum?.albumName ?? null,
+        releaseMbid: bestAlbum?.releaseMbid ?? null,
+        plays: bestTrack.agg.plays,
+        coverUrl: null,
+        coverSource: null,
+      };
+    }
+    if (bestArtist) {
+      day.topArtist = {
+        artistName: pickMostFrequentString(bestArtist.agg.nameCounts, bestArtist.key),
+        plays: bestArtist.agg.plays,
+        artistImageUrl: null,
+      };
+    }
+    detail[date] = day;
+  }
+
+  return detail;
 }
 
 type CoverableTrack = {
