@@ -617,9 +617,77 @@ export function buildDaily(
   return dailyByYear;
 }
 
+export async function lookupArtistImageFanart(mbid: string): Promise<string | null> {
+  const key = config.fanartApiKey;
+  if (!key) {
+    if (!lookupArtistImageFanart.warned) {
+      console.warn("[fanart] FANART_API_KEY not set; skipping artist image lookup");
+      lookupArtistImageFanart.warned = true;
+    }
+    return null;
+  }
+  const url = `${FANART_BASE}/music/${encodeURIComponent(mbid)}?api_key=${encodeURIComponent(key)}`;
+  const res = await fetchWithRetry(url);
+  if (res.status === 404) return null;
+  if (!res.ok) return null;
+  const data = (await res.json()) as {
+    artistthumb?: Array<{ url?: string }>;
+    artistbackground?: Array<{ url?: string }>;
+    hdmusiclogo?: Array<{ url?: string }>;
+  };
+  const pick = (arr?: Array<{ url?: string }>) => (arr && arr.length ? (arr[0].url ?? null) : null);
+  return pick(data.artistthumb) ?? pick(data.artistbackground) ?? pick(data.hdmusiclogo);
+}
+lookupArtistImageFanart.warned = false;
+
+export async function resolveArtistImagesFanart(
+  artists: Array<{ mbid: string; name: string }>,
+  cache: CoverCache,
+  opts: { concurrency?: number } = {},
+): Promise<Map<string, string | null>> {
+  const concurrency = Math.max(1, opts.concurrency ?? 4);
+  const byMbid = new Map<string, { mbid: string; name: string }>();
+  for (const a of artists) if (a.mbid) byMbid.set(a.mbid, a);
+  const unique = Array.from(byMbid.values());
+
+  const resolved = new Map<string, string | null>();
+  let idx = 0;
+  let done = 0;
+  const total = unique.length;
+
+  async function processOne(artist: { mbid: string; name: string }) {
+    const cacheKey = `fanart:artist:${artist.mbid}`;
+    if (cacheKey in cache) {
+      resolved.set(artist.mbid, cache[cacheKey].url);
+      return;
+    }
+    let url: string | null = null;
+    try {
+      url = await lookupArtistImageFanart(artist.mbid);
+      cache[cacheKey] = { url, fetchedAt: Date.now() };
+    } catch {
+      url = null;
+    }
+    resolved.set(artist.mbid, url);
+  }
+
+  async function worker() {
+    while (idx < unique.length) {
+      const artist = unique[idx++];
+      await processOne(artist);
+      done++;
+      if (done % 25 === 0) saveCache(cache);
+      if (done % 10 === 0 || done === total) console.log(`[fanart-artist-images] ${done}/${total}`);
+    }
+  }
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  return resolved;
+}
+
 export type ArtistImageResolution = { url: string | null; source: "itunes" | null };
 
 const ITUNES_SEARCH_BASE = "https://itunes.apple.com/search";
+const FANART_BASE = "https://webservice.fanart.tv/v3.2";
 const ARTIST_FETCH_TIMEOUT_MS = 15000;
 const MIN_ARTIST_MATCH_LENGTH = 4;
 
@@ -859,7 +927,7 @@ export async function generate(opts: { refreshCovers?: boolean; limit?: number; 
   try {
     let rows = db
       .prepare(
-        "SELECT listened_at, track_name, artist_name, album_name, release_mbid, track_mbid FROM listens ORDER BY listened_at ASC",
+        "SELECT listened_at, track_name, artist_name, album_name, release_mbid, track_mbid, artist_mbid FROM listens ORDER BY listened_at ASC",
       )
       .all() as BuildChartsInput;
     if (opts.limit) rows = rows.slice(0, opts.limit);
@@ -948,63 +1016,68 @@ export async function generate(opts: { refreshCovers?: boolean; limit?: number; 
     for (const track of topTracks) applyCoverToTrack(track, coverMap);
     saveCache(cache);
 
-    // Artist images: cache-first for all days (backfilled history is picked up),
-    // network lookups only for the recent window, with a hard count-based cap.
+    // Artist images (fanart.tv): keyed by MusicBrainz ID (artistMbid). Cache-first
+    // for all days; network lookups only for the recent window, with a hard
+    // count-based cap. Artists without an MBID stay null (placeholder).
     const latestTs = rows.reduce((max, r) => Math.max(max, r.listened_at), 0);
     const latestDate = formatBrisbaneDate(latestTs);
     const recentDates = new Set(
       Object.keys(dailyDetail).filter((date) => date >= addDays(latestDate, -(RECENT_ARTIST_WINDOW_DAYS - 1))),
     );
 
-    const artistCache = new Map<string, string | null>();
+    const fanartCache = new Map<string, string | null>();
     for (const [key, entry] of Object.entries(cache)) {
-      if (key.startsWith("itunes:artist:")) artistCache.set(key.slice("itunes:artist:".length), entry.url);
+      if (key.startsWith("fanart:artist:")) fanartCache.set(key.slice("fanart:artist:".length), entry.url);
     }
 
-    const needingByKey = new Map<string, string>();
+    const needingByMbid = new Map<string, { mbid: string; name: string }>();
     const cachedArtistImages = new Map<string, string | null>();
     let settledNulls = 0;
     let historicalMissing = 0;
+    let noMbid = 0;
     for (const detail of Object.values(dailyDetail)) {
       if (!detail.topArtist) continue;
-      const key = detail.topArtist.artistName.toLowerCase();
-      const cached = artistCache.get(key);
+      const mbid = detail.topArtist.artistMbid;
+      if (!mbid) { noMbid++; continue; }
+      const cached = fanartCache.get(mbid);
       if (cached !== undefined) {
-        cachedArtistImages.set(key, cached);
+        cachedArtistImages.set(mbid, cached);
         if (cached === null) {
           settledNulls++;
-          if (recentDates.has(detail.date)) needingByKey.set(key, detail.topArtist.artistName);
+          if (recentDates.has(detail.date)) needingByMbid.set(mbid, { mbid, name: detail.topArtist.artistName });
         }
       } else if (recentDates.has(detail.date)) {
-        needingByKey.set(key, detail.topArtist.artistName);
+        needingByMbid.set(mbid, { mbid, name: detail.topArtist.artistName });
       } else {
         historicalMissing++;
       }
     }
 
-    const needingKeys = Array.from(needingByKey.keys());
-    const toResolve = needingKeys.slice(0, ARTIST_IMAGE_CAP);
-    const deferredArtists = needingKeys.length - toResolve.length;
+    const needingMbids = Array.from(needingByMbid.keys());
+    const toResolve = needingMbids.slice(0, ARTIST_IMAGE_CAP);
+    const deferredArtists = needingMbids.length - toResolve.length;
     if (deferredArtists > 0) {
       console.log(
         `[generate] artist image cap (${ARTIST_IMAGE_CAP}) reached; deferring ${deferredArtists} artist(s) to manual backfill`,
       );
     }
     if (toResolve.length > 0) {
-      const results = await resolveArtistImages(
-        toResolve.map((k) => needingByKey.get(k)!),
+      const results = await resolveArtistImagesFanart(
+        toResolve.map((k) => needingByMbid.get(k)!),
         cache,
       );
-      for (const [key, res] of results) cachedArtistImages.set(key, res.url);
+      for (const [mbid, url] of results) cachedArtistImages.set(mbid, url);
     }
     for (const detail of Object.values(dailyDetail)) {
       if (!detail.topArtist) continue;
-      const url = cachedArtistImages.get(detail.topArtist.artistName.toLowerCase());
+      const mbid = detail.topArtist.artistMbid;
+      if (!mbid) continue;
+      const url = cachedArtistImages.get(mbid);
       if (url !== undefined) detail.topArtist.artistImageUrl = url;
     }
     const withArtistImage = Object.values(dailyDetail).filter((d) => d.topArtist?.artistImageUrl).length;
     console.log(
-      `[generate] artist images: ${withArtistImage} resolved, ${historicalMissing} historical pending (backfill), ${settledNulls} settled null, ${deferredArtists} deferred by cap`,
+      `[generate] artist images (fanart): ${withArtistImage} resolved, ${historicalMissing} historical pending (backfill), ${settledNulls} settled null, ${deferredArtists} deferred by cap, ${noMbid} without MBID`,
     );
 
     console.log(`[generate] build stage ${Date.now()-t0}ms`);
