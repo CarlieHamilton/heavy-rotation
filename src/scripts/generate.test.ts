@@ -8,9 +8,12 @@ import {
   buildLongevity,
   buildArtists,
   buildDailyDetail,
+  buildArtistRegistry,
+  resolveArtistImagesForGenerate,
   keyOf,
   type BuildChartsInput,
 } from "./generate.js";
+import type { CoverCache } from "./covers.js";
 
 // ---- date logic ----
 
@@ -508,6 +511,17 @@ describe("buildArtists", () => {
     expect(track.albumName).toBe("Album");
     expect(track.releaseMbid).toBe("mbid-album");
   });
+
+  it("takes artistMbid and artistImageUrl from the optional registry", () => {
+    const rows: BuildChartsInput = [
+      { ...mkRow(wk1, "Song 1", "Artist A"), artist_mbid: "mbid-1" },
+      { ...mkRow(wk1 + 1, "Song 2", "artist a"), artist_mbid: null },
+    ];
+    const registry = buildArtistRegistry(rows);
+    const entry = buildArtists(rows, { registry })["artist a"];
+    expect(entry.artistMbid).toBe("mbid-1");
+    expect(entry.artistImageUrl).toBeNull();
+  });
 });
 
 describe("buildDailyDetail", () => {
@@ -650,5 +664,148 @@ describe("buildDailyDetail", () => {
     expect(day.topTrack?.coverUrl).toBeNull();
     expect(day.topTrack?.coverSource).toBeNull();
     expect(day.topArtist?.artistImageUrl).toBeNull();
+  });
+
+  it("inherits artistMbid from the registry when a day row has null", () => {
+    const rows: BuildChartsInput = [
+      { ...mkRow(ts, "Song A", "Artist A"), artist_mbid: null },
+      { ...mkRow(ts2, "Song B", "Artist A"), artist_mbid: "mbid-1" },
+    ];
+    const registry = buildArtistRegistry(rows);
+    const day = buildDailyDetail(rows, undefined, registry)["2026-01-05"];
+    expect(day.topArtist?.artistMbid).toBe("mbid-1");
+  });
+});
+
+describe("buildArtistRegistry", () => {
+  const ts = Math.floor(new Date("2026-01-05T12:00:00Z").getTime() / 1000);
+
+  it("returns an empty Map for empty input", () => {
+    expect(buildArtistRegistry([]).size).toBe(0);
+  });
+
+  it("picks most-frequent casing and most-frequent non-null MBID", () => {
+    const rows: BuildChartsInput = [
+      { ...mkRow(ts, "Song 1", "Artist A"), artist_mbid: "mbid-b" },
+      { ...mkRow(ts + 1, "Song 2", "artist a"), artist_mbid: "mbid-a" },
+      { ...mkRow(ts + 2, "Song 3", "Artist A"), artist_mbid: "mbid-a" },
+      { ...mkRow(ts + 3, "Song 4", "Artist A"), artist_mbid: null },
+    ];
+    const registry = buildArtistRegistry(rows);
+    expect(registry.get("artist a")).toEqual({ name: "Artist A", mbid: "mbid-a" });
+  });
+
+  it("returns mbid null when no row has an MBID", () => {
+    const rows: BuildChartsInput = [mkRow(ts, "Song 1", "Artist A")];
+    expect(buildArtistRegistry(rows).get("artist a")).toEqual({ name: "Artist A", mbid: null });
+  });
+
+  it("breaks MBID frequency ties alphabetically", () => {
+    const rows: BuildChartsInput = [
+      { ...mkRow(ts, "Song 1", "Artist A"), artist_mbid: "mbid-b" },
+      { ...mkRow(ts + 1, "Song 2", "Artist A"), artist_mbid: "mbid-a" },
+    ];
+    expect(buildArtistRegistry(rows).get("artist a")?.mbid).toBe("mbid-a");
+  });
+});
+
+describe("resolveArtistImagesForGenerate", () => {
+  const cache = (): CoverCache => ({});
+  const entry = (url: string | null) => ({ url, fetchedAt: 0 });
+  const resolverThatReturns = (
+    map: Record<string, string | null>,
+  ) => async (artists: Array<{ mbid: string; name: string }>) =>
+    new Map(artists.map((a) => [a.mbid, map[a.mbid] ?? null]));
+
+  it("deduplicates by MBID and merges isRecent with OR", async () => {
+    const calls: string[] = [];
+    const resolver = async (artists: Array<{ mbid: string }>) => {
+      calls.push(...artists.map((a) => a.mbid));
+      return new Map(artists.map((a) => [a.mbid, "url" as string | null]));
+    };
+    const { urlsByMbid, stats } = await resolveArtistImagesForGenerate(
+      [
+        { mbid: "m1", name: "Old", isRecent: false },
+        { mbid: "m1", name: "Old", isRecent: true },
+      ],
+      cache(),
+      { resolver },
+    );
+    expect(calls).toEqual(["m1"]);
+    expect(urlsByMbid.get("m1")).toBe("url");
+    expect(stats.resolved).toBe(1);
+    expect(stats.historicalPending).toBe(0);
+  });
+
+  it("reads cached non-null URLs without calling the resolver", async () => {
+    const c = cache();
+    c["fanart:artist:m1"] = entry("cached-url");
+    const resolver = async () => {
+      throw new Error("resolver should not be called");
+    };
+    const { urlsByMbid, stats } = await resolveArtistImagesForGenerate(
+      [{ mbid: "m1", name: "Artist", isRecent: false }],
+      c,
+      { resolver },
+    );
+    expect(urlsByMbid.get("m1")).toBe("cached-url");
+    expect(stats.resolved).toBe(1);
+    expect(stats.historicalPending).toBe(0);
+  });
+
+  it("skips uncached historical MBIDs and counts them as pending", async () => {
+    const resolver = async () => {
+      throw new Error("resolver should not be called");
+    };
+    const { stats } = await resolveArtistImagesForGenerate(
+      [{ mbid: "m1", name: "Artist", isRecent: false }],
+      cache(),
+      { resolver },
+    );
+    expect(stats.historicalPending).toBe(1);
+    expect(stats.resolved).toBe(0);
+  });
+
+  it("retries recent cached nulls and counts them as settled nulls", async () => {
+    const c = cache();
+    c["fanart:artist:m1"] = entry(null);
+    const resolver = resolverThatReturns({ m1: "fresh-url" });
+    const { urlsByMbid, stats } = await resolveArtistImagesForGenerate(
+      [{ mbid: "m1", name: "Artist", isRecent: true }],
+      c,
+      { resolver },
+    );
+    expect(urlsByMbid.get("m1")).toBe("fresh-url");
+    expect(stats.settledNull).toBe(1);
+    expect(stats.resolved).toBe(1);
+  });
+
+  it("enforces the cap and reports deferred artists", async () => {
+    const resolver = resolverThatReturns({ m1: "u1", m2: "u2" });
+    const { urlsByMbid, stats } = await resolveArtistImagesForGenerate(
+      [
+        { mbid: "m1", name: "A", isRecent: true },
+        { mbid: "m2", name: "B", isRecent: true },
+        { mbid: "m3", name: "C", isRecent: true },
+        { mbid: "m4", name: "D", isRecent: true },
+      ],
+      cache(),
+      { cap: 2, resolver },
+    );
+    expect(urlsByMbid.get("m1")).toBe("u1");
+    expect(urlsByMbid.get("m2")).toBe("u2");
+    expect(urlsByMbid.has("m3")).toBe(false);
+    expect(stats.deferred).toBe(2);
+  });
+
+  it("counts unique lowercased names without an MBID", async () => {
+    const { stats } = await resolveArtistImagesForGenerate(
+      [
+        { mbid: null, name: "No MBID", isRecent: true },
+        { mbid: null, name: "no mbid", isRecent: false },
+      ],
+      cache(),
+    );
+    expect(stats.noMbid).toBe(1);
   });
 });

@@ -136,6 +136,8 @@ export type ArtistTopTrack = {
 export type ArtistEntry = {
   artistKey: string;
   artistName: string;
+  artistMbid: string | null;
+  artistImageUrl: string | null;
   totalPlays: number;
   plays52weeks: number;
   tracks: ArtistTopTrack[];
@@ -548,11 +550,62 @@ function buildArtistTopTracks(
   return top;
 }
 
+export type ArtistRegistryEntry = {
+  name: string;
+  mbid: string | null;
+};
+
+/**
+ * Computes canonical display name and most-frequent MusicBrainz ID per
+ * lowercased artist name across all listen rows.
+ */
+export function buildArtistRegistry(
+  rows: BuildChartsInput,
+): Map<string, ArtistRegistryEntry> {
+  const byKey = new Map<
+    string,
+    { nameCounts: Map<string, number>; mbidCounts: Map<string, number> }
+  >();
+
+  for (const row of rows) {
+    const artistKey = row.artist_name.toLowerCase();
+    let bucket = byKey.get(artistKey);
+    if (!bucket) {
+      bucket = { nameCounts: new Map(), mbidCounts: new Map() };
+      byKey.set(artistKey, bucket);
+    }
+    bucket.nameCounts.set(
+      row.artist_name,
+      (bucket.nameCounts.get(row.artist_name) ?? 0) + 1,
+    );
+    if (row.artist_mbid) {
+      bucket.mbidCounts.set(
+        row.artist_mbid,
+        (bucket.mbidCounts.get(row.artist_mbid) ?? 0) + 1,
+      );
+    }
+  }
+
+  const registry = new Map<string, ArtistRegistryEntry>();
+  for (const [artistKey, bucket] of byKey) {
+    registry.set(artistKey, {
+      name: pickMostFrequentString(bucket.nameCounts, artistKey),
+      mbid: pickMostFrequentString(bucket.mbidCounts, "") || null,
+    });
+  }
+  return registry;
+}
+
 export function buildArtists(
   rows: BuildChartsInput,
-  opts: { artistKeys?: Set<string> } = {},
+  opts: {
+    artistKeys?: Set<string>;
+    registry?: Map<string, ArtistRegistryEntry>;
+  } = {},
 ): Record<string, ArtistEntry> {
   if (rows.length === 0) return {};
+
+  const registry = opts.registry ?? buildArtistRegistry(rows);
 
   const weekSet = new Set<string>();
   for (const row of rows) {
@@ -561,7 +614,6 @@ export function buildArtists(
   const last52WeekKeys = new Set(Array.from(weekSet).sort().slice(-MAX_WEEKS));
 
   const rowsByArtist = new Map<string, BuildChartsInput>();
-  const casingByArtist = new Map<string, Map<string, number>>();
 
   for (const row of rows) {
     const artistKey = row.artist_name.toLowerCase();
@@ -573,13 +625,6 @@ export function buildArtists(
     } else {
       rowsByArtist.set(artistKey, [row]);
     }
-
-    let casingCounts = casingByArtist.get(artistKey);
-    if (!casingCounts) {
-      casingCounts = new Map();
-      casingByArtist.set(artistKey, casingCounts);
-    }
-    casingCounts.set(row.artist_name, (casingCounts.get(row.artist_name) ?? 0) + 1);
   }
 
   const artists: Record<string, ArtistEntry> = {};
@@ -587,13 +632,15 @@ export function buildArtists(
 
   for (const artistKey of sortedKeys) {
     const artistRows = rowsByArtist.get(artistKey)!;
-    const casingCounts = casingByArtist.get(artistKey)!;
-    const displayArtistName = pickMostFrequentString(casingCounts, artistRows[0].artist_name);
+    const reg = registry.get(artistKey);
+    const displayArtistName = reg?.name ?? artistRows[0].artist_name;
     const artistRows52 = artistRows.filter((row) => last52WeekKeys.has(getMondayKey(row.listened_at)));
 
     artists[artistKey] = {
       artistKey,
       artistName: displayArtistName,
+      artistMbid: reg?.mbid ?? null,
+      artistImageUrl: null,
       totalPlays: artistRows.length,
       plays52weeks: artistRows52.length,
       tracks: buildArtistTopTracks(artistRows, displayArtistName),
@@ -684,12 +731,131 @@ export async function resolveArtistImagesFanart(
   return resolved;
 }
 
+export interface ArtistImageTarget {
+  mbid: string | null;
+  name: string;
+  isRecent: boolean;
+}
+
+export interface ArtistImageResolveStats {
+  resolved: number;          // unique mbids with non-null URL after cache + network
+  historicalPending: number; // unique uncached mbids with isRecent === false
+  settledNull: number;       // unique mbids cached as null prior to retry
+  deferred: number;          // unique mbids skipped due to cap
+  noMbid: number;            // unique lowercased artist names without an MBID
+}
+
+/**
+ * Shared cache-first / recent-window / capped artist image resolver for generate().
+ * Accepts targets from both dailyDetail and artists so each MBID is resolved at most once.
+ */
+export async function resolveArtistImagesForGenerate(
+  targets: ArtistImageTarget[],
+  cache: CoverCache,
+  opts: {
+    cap?: number;
+    resolver?: (
+      artists: Array<{ mbid: string; name: string }>,
+      cache: CoverCache,
+    ) => Promise<Map<string, string | null>>;
+  } = {},
+): Promise<{ urlsByMbid: Map<string, string | null>; stats: ArtistImageResolveStats }> {
+  const cap = opts.cap ?? ARTIST_IMAGE_CAP;
+  const resolver = opts.resolver ?? resolveArtistImagesFanart;
+
+  // 1. Deduplicate by mbid. Merge isRecent with OR so a recent appearance
+  //    always wins regardless of input order.
+  const byMbid = new Map<string, { mbid: string; name: string; isRecent: boolean }>();
+  const noMbidNames = new Set<string>();
+
+  for (const target of targets) {
+    if (!target.mbid) {
+      noMbidNames.add(target.name.toLowerCase());
+      continue;
+    }
+    const existing = byMbid.get(target.mbid);
+    if (existing) {
+      existing.isRecent = existing.isRecent || target.isRecent;
+    } else {
+      byMbid.set(target.mbid, {
+        mbid: target.mbid,
+        name: target.name,
+        isRecent: target.isRecent,
+      });
+    }
+  }
+
+  // 2. Partition against existing fanart:artist:* entries in cache.
+  const urlsByMbid = new Map<string, string | null>();
+  const needing: Array<{ mbid: string; name: string }> = [];
+  let settledNull = 0;
+  let historicalPending = 0;
+
+  for (const item of byMbid.values()) {
+    const cacheKey = `fanart:artist:${item.mbid}`;
+    if (cacheKey in cache) {
+      const cachedUrl = cache[cacheKey].url;
+      urlsByMbid.set(item.mbid, cachedUrl);
+      if (cachedUrl === null) {
+        settledNull++;
+        if (item.isRecent) needing.push({ mbid: item.mbid, name: item.name });
+      }
+    } else if (item.isRecent) {
+      needing.push({ mbid: item.mbid, name: item.name });
+    } else {
+      historicalPending++;
+    }
+  }
+
+  // 3. Enforce safety cap and log deferred artists.
+  const toResolve = needing.slice(0, cap);
+  const deferred = needing.length - toResolve.length;
+  if (deferred > 0) {
+    const preview = needing
+      .slice(cap, cap + 20)
+      .map((a) => a.name)
+      .join(", ");
+    const suffix = deferred > 20 ? `, ... (+${deferred - 20} more)` : "";
+    console.log(
+      `[generate] artist image cap (${cap}) reached; deferring ${deferred} artist(s) to manual backfill: ${preview}${suffix}`,
+    );
+  }
+
+  // 4. Fetch allowed cache misses and recent cached-null retries.
+  if (toResolve.length > 0) {
+    const fresh = await resolver(toResolve, cache);
+    for (const [mbid, url] of fresh) {
+      urlsByMbid.set(mbid, url);
+    }
+  }
+
+  // 5. Count unique mbids with a non-null resolved URL.
+  let resolved = 0;
+  for (const url of urlsByMbid.values()) {
+    if (url) resolved++;
+  }
+
+  return {
+    urlsByMbid,
+    stats: {
+      resolved,
+      historicalPending,
+      settledNull,
+      deferred,
+      noMbid: noMbidNames.size,
+    },
+  };
+}
+
 const FANART_BASE = "https://webservice.fanart.tv/v3.2";
 export function buildDailyDetail(
   rows: BuildChartsInput,
   peakMap?: Map<string, { peakRank: number; weeksOnChart: number }>,
+  registry?: Map<string, ArtistRegistryEntry>,
 ): DailyDetailData {
   if (rows.length === 0) return {};
+
+  const artistRegistry = registry ?? buildArtistRegistry(rows);
 
   type AlbumEntry = { albumName: string | null; releaseMbid: string | null; count: number };
 
@@ -701,8 +867,6 @@ export function buildDailyDetail(
   };
   type ArtistAgg = {
     plays: number;
-    nameCounts: Map<string, number>;
-    mbidCounts: Map<string, number>;
   };
 
   const detail: DailyDetailData = {};
@@ -756,16 +920,8 @@ export function buildDailyDetail(
       const artistBucket = artistAgg.get(artistKey);
       if (artistBucket) {
         artistBucket.plays++;
-        artistBucket.nameCounts.set(row.artist_name, (artistBucket.nameCounts.get(row.artist_name) ?? 0) + 1);
-        if (row.artist_mbid) {
-          artistBucket.mbidCounts.set(row.artist_mbid, (artistBucket.mbidCounts.get(row.artist_mbid) ?? 0) + 1);
-        }
       } else {
-        const nameCounts = new Map<string, number>();
-        nameCounts.set(row.artist_name, 1);
-        const mbidCounts = new Map<string, number>();
-        if (row.artist_mbid) mbidCounts.set(row.artist_mbid, 1);
-        artistAgg.set(artistKey, { plays: 1, nameCounts, mbidCounts });
+        artistAgg.set(artistKey, { plays: 1 });
       }
     }
 
@@ -810,11 +966,12 @@ export function buildDailyDetail(
       };
     }
     if (bestArtist) {
+      const reg = artistRegistry.get(bestArtist.key);
       day.topArtist = {
-        artistName: pickMostFrequentString(bestArtist.agg.nameCounts, bestArtist.key),
+        artistName: reg?.name ?? bestArtist.key,
         plays: bestArtist.agg.plays,
         artistImageUrl: null,
-        artistMbid: pickMostFrequentString(bestArtist.agg.mbidCounts, "") || null,
+        artistMbid: reg?.mbid ?? null,
       };
     }
     detail[date] = day;
@@ -868,7 +1025,8 @@ export async function generate(opts: { refreshCovers?: boolean; limit?: number; 
     for (const track of longevity) artistKeys.add(track.artistName.toLowerCase());
     for (const track of longevity52weeks) artistKeys.add(track.artistName.toLowerCase());
 
-    const artists = buildArtists(rows, { artistKeys });
+    const artistRegistry = buildArtistRegistry(rows);
+    const artists = buildArtists(rows, { artistKeys, registry: artistRegistry });
 
     const peakByTrack = new Map<string, number>();
     for (const week of charts.weeks) {
@@ -889,7 +1047,7 @@ export async function generate(opts: { refreshCovers?: boolean; limit?: number; 
     for (const [tk, state] of trackState) {
       peakMap.set(tk, { peakRank: state.peakRank, weeksOnChart: state.weeksOnChart });
     }
-    const dailyDetail = buildDailyDetail(rows, peakMap);
+    const dailyDetail = buildDailyDetail(rows, peakMap, artistRegistry);
 
     const allArtistTracks = Object.values(artists).flatMap((a) => [
       ...a.tracks,
@@ -935,68 +1093,66 @@ export async function generate(opts: { refreshCovers?: boolean; limit?: number; 
     for (const track of topTracks) applyCoverToTrack(track, coverMap);
     saveCache(cache);
 
-    // Artist images (fanart.tv): keyed by MusicBrainz ID (artistMbid). Cache-first
-    // for all days; network lookups only for the recent window, with a hard
-    // count-based cap. Artists without an MBID stay null (placeholder).
+    // Artist images (fanart.tv): compute once across dailyDetail and artists
+    // using the shared registry + resolver (cache-first, recent window, global cap).
     const latestTs = rows.reduce((max, r) => Math.max(max, r.listened_at), 0);
     const latestDate = formatBrisbaneDate(latestTs);
-    const recentDates = new Set(
-      Object.keys(dailyDetail).filter((date) => date >= addDays(latestDate, -(RECENT_ARTIST_WINDOW_DAYS - 1))),
-    );
+    const recentCutoff = addDays(latestDate, -(RECENT_ARTIST_WINDOW_DAYS - 1));
 
-    const fanartCache = new Map<string, string | null>();
-    for (const [key, entry] of Object.entries(cache)) {
-      if (key.startsWith("fanart:artist:")) fanartCache.set(key.slice("fanart:artist:".length), entry.url);
-    }
-
-    const needingByMbid = new Map<string, { mbid: string; name: string }>();
-    const cachedArtistImages = new Map<string, string | null>();
-    let settledNulls = 0;
-    let historicalMissing = 0;
-    let noMbid = 0;
-    for (const detail of Object.values(dailyDetail)) {
-      if (!detail.topArtist) continue;
-      const mbid = detail.topArtist.artistMbid;
-      if (!mbid) { noMbid++; continue; }
-      const cached = fanartCache.get(mbid);
-      if (cached !== undefined) {
-        cachedArtistImages.set(mbid, cached);
-        if (cached === null) {
-          settledNulls++;
-          if (recentDates.has(detail.date)) needingByMbid.set(mbid, { mbid, name: detail.topArtist.artistName });
-        }
-      } else if (recentDates.has(detail.date)) {
-        needingByMbid.set(mbid, { mbid, name: detail.topArtist.artistName });
-      } else {
-        historicalMissing++;
+    const recentArtistKeys = new Set<string>();
+    for (const row of rows) {
+      if (formatBrisbaneDate(row.listened_at) >= recentCutoff) {
+        recentArtistKeys.add(row.artist_name.toLowerCase());
       }
     }
 
-    const needingMbids = Array.from(needingByMbid.keys());
-    const toResolve = needingMbids.slice(0, ARTIST_IMAGE_CAP);
-    const deferredArtists = needingMbids.length - toResolve.length;
-    if (deferredArtists > 0) {
-      console.log(
-        `[generate] artist image cap (${ARTIST_IMAGE_CAP}) reached; deferring ${deferredArtists} artist(s) to manual backfill`,
-      );
-    }
-    if (toResolve.length > 0) {
-      const results = await resolveArtistImagesFanart(
-        toResolve.map((k) => needingByMbid.get(k)!),
-        cache,
-      );
-      for (const [mbid, url] of results) cachedArtistImages.set(mbid, url);
-    }
+    const artistImageTargets: ArtistImageTarget[] = [
+      ...Object.values(dailyDetail).flatMap((d) =>
+        d.topArtist
+          ? [{
+              mbid: d.topArtist.artistMbid ?? null,
+              name: d.topArtist.artistName,
+              isRecent: d.date >= recentCutoff,
+            }]
+          : [],
+      ),
+      ...Object.values(artists).map((a) => ({
+        mbid: a.artistMbid,
+        name: a.artistName,
+        isRecent: recentArtistKeys.has(a.artistKey),
+      })),
+    ];
+
+    const { urlsByMbid, stats: artistImageStats } =
+      await resolveArtistImagesForGenerate(artistImageTargets, cache, {
+        cap: ARTIST_IMAGE_CAP,
+      });
+    saveCache(cache);
+
     for (const detail of Object.values(dailyDetail)) {
-      if (!detail.topArtist) continue;
-      const mbid = detail.topArtist.artistMbid;
-      if (!mbid) continue;
-      const url = cachedArtistImages.get(mbid);
+      if (!detail.topArtist?.artistMbid) continue;
+      const url = urlsByMbid.get(detail.topArtist.artistMbid);
       if (url !== undefined) detail.topArtist.artistImageUrl = url;
     }
-    const withArtistImage = Object.values(dailyDetail).filter((d) => d.topArtist?.artistImageUrl).length;
+    for (const artist of Object.values(artists)) {
+      if (!artist.artistMbid) continue;
+      const url = urlsByMbid.get(artist.artistMbid);
+      if (url !== undefined) artist.artistImageUrl = url;
+    }
+
+    const daysWithArtistImage = Object.values(dailyDetail).filter(
+      (d) => d.topArtist?.artistImageUrl,
+    ).length;
+    const artistsWithImage = Object.values(artists).filter(
+      (a) => a.artistImageUrl,
+    ).length;
     console.log(
-      `[generate] artist images (fanart): ${withArtistImage} resolved, ${historicalMissing} historical pending (backfill), ${settledNulls} settled null, ${deferredArtists} deferred by cap, ${noMbid} without MBID`,
+      `[generate] artist images (fanart): ${artistImageStats.resolved} unique resolved, ` +
+        `${artistImageStats.historicalPending} historical pending (backfill), ` +
+        `${artistImageStats.settledNull} settled null, ` +
+        `${artistImageStats.deferred} deferred by cap, ` +
+        `${artistImageStats.noMbid} without MBID ` +
+        `(applied: ${daysWithArtistImage} days, ${artistsWithImage}/${Object.keys(artists).length} artists)`,
     );
 
     console.log(`[generate] build stage ${Date.now()-t0}ms`);

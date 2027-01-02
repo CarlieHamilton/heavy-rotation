@@ -60,6 +60,8 @@ export interface ArtistTopTrack {
 export interface ArtistEntry {
   artistKey: string;
   artistName: string;
+  artistMbid?: string | null;
+  artistImageUrl?: string | null;
   totalPlays: number;
   plays52weeks: number;
   tracks: ArtistTopTrack[];
