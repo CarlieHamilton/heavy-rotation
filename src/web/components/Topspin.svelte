@@ -4,6 +4,7 @@
   import TopspinWeekly from "./TopspinWeekly.svelte";
   import TopspinLongevity from "./TopspinLongevity.svelte";
   import TopspinArtist from "./TopspinArtist.svelte";
+  import CoverArt from "./CoverArt.svelte";
 
   let {
     data,
@@ -82,11 +83,20 @@
         >
           ← Back
         </button>
-        <h1 class="text-2xl font-semibold text-zinc-100">{activeArtist ? activeArtist.artistName : "Artist not found"}</h1>
         {#if activeArtist}
-          <p class="text-zinc-400 text-sm mt-1">
-            {subView === "52weeks" ? "Last 52 Weeks" : "All Time"} — Top 10 Tracks · {activeArtistPlays.toLocaleString()} {activeArtistPlays === 1 ? "play" : "plays"}
-          </p>
+          <div class="flex items-center gap-4">
+            <div class="shrink-0">
+              <CoverArt coverUrl={activeArtist.artistImageUrl} alt={activeArtist.artistName} />
+            </div>
+            <div class="min-w-0">
+              <h1 class="text-2xl font-semibold text-zinc-100">{activeArtist.artistName}</h1>
+              <p class="text-zinc-400 text-sm mt-1">
+                {subView === "52weeks" ? "Last 52 Weeks" : "All Time"} — Top 10 Tracks · {activeArtistPlays.toLocaleString()} {activeArtistPlays === 1 ? "play" : "plays"}
+              </p>
+            </div>
+          </div>
+        {:else}
+          <h1 class="text-2xl font-semibold text-zinc-100">Artist not found</h1>
         {/if}
       {:else}
         <h1 class="text-2xl font-semibold text-zinc-100">Topspin</h1>
