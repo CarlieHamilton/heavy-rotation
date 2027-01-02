@@ -598,9 +598,14 @@ export function buildArtistRegistry(
 
 export function buildArtists(
   rows: BuildChartsInput,
-  opts: { artistKeys?: Set<string> } = {},
+  opts: {
+    artistKeys?: Set<string>;
+    registry?: Map<string, ArtistRegistryEntry>;
+  } = {},
 ): Record<string, ArtistEntry> {
   if (rows.length === 0) return {};
+
+  const registry = opts.registry ?? buildArtistRegistry(rows);
 
   const weekSet = new Set<string>();
   for (const row of rows) {
@@ -609,7 +614,6 @@ export function buildArtists(
   const last52WeekKeys = new Set(Array.from(weekSet).sort().slice(-MAX_WEEKS));
 
   const rowsByArtist = new Map<string, BuildChartsInput>();
-  const casingByArtist = new Map<string, Map<string, number>>();
 
   for (const row of rows) {
     const artistKey = row.artist_name.toLowerCase();
@@ -621,13 +625,6 @@ export function buildArtists(
     } else {
       rowsByArtist.set(artistKey, [row]);
     }
-
-    let casingCounts = casingByArtist.get(artistKey);
-    if (!casingCounts) {
-      casingCounts = new Map();
-      casingByArtist.set(artistKey, casingCounts);
-    }
-    casingCounts.set(row.artist_name, (casingCounts.get(row.artist_name) ?? 0) + 1);
   }
 
   const artists: Record<string, ArtistEntry> = {};
@@ -635,14 +632,14 @@ export function buildArtists(
 
   for (const artistKey of sortedKeys) {
     const artistRows = rowsByArtist.get(artistKey)!;
-    const casingCounts = casingByArtist.get(artistKey)!;
-    const displayArtistName = pickMostFrequentString(casingCounts, artistRows[0].artist_name);
+    const reg = registry.get(artistKey);
+    const displayArtistName = reg?.name ?? artistRows[0].artist_name;
     const artistRows52 = artistRows.filter((row) => last52WeekKeys.has(getMondayKey(row.listened_at)));
 
     artists[artistKey] = {
       artistKey,
       artistName: displayArtistName,
-      artistMbid: null,
+      artistMbid: reg?.mbid ?? null,
       artistImageUrl: null,
       totalPlays: artistRows.length,
       plays52weeks: artistRows52.length,
@@ -738,8 +735,11 @@ const FANART_BASE = "https://webservice.fanart.tv/v3.2";
 export function buildDailyDetail(
   rows: BuildChartsInput,
   peakMap?: Map<string, { peakRank: number; weeksOnChart: number }>,
+  registry?: Map<string, ArtistRegistryEntry>,
 ): DailyDetailData {
   if (rows.length === 0) return {};
+
+  const artistRegistry = registry ?? buildArtistRegistry(rows);
 
   type AlbumEntry = { albumName: string | null; releaseMbid: string | null; count: number };
 
@@ -751,8 +751,6 @@ export function buildDailyDetail(
   };
   type ArtistAgg = {
     plays: number;
-    nameCounts: Map<string, number>;
-    mbidCounts: Map<string, number>;
   };
 
   const detail: DailyDetailData = {};
@@ -806,16 +804,8 @@ export function buildDailyDetail(
       const artistBucket = artistAgg.get(artistKey);
       if (artistBucket) {
         artistBucket.plays++;
-        artistBucket.nameCounts.set(row.artist_name, (artistBucket.nameCounts.get(row.artist_name) ?? 0) + 1);
-        if (row.artist_mbid) {
-          artistBucket.mbidCounts.set(row.artist_mbid, (artistBucket.mbidCounts.get(row.artist_mbid) ?? 0) + 1);
-        }
       } else {
-        const nameCounts = new Map<string, number>();
-        nameCounts.set(row.artist_name, 1);
-        const mbidCounts = new Map<string, number>();
-        if (row.artist_mbid) mbidCounts.set(row.artist_mbid, 1);
-        artistAgg.set(artistKey, { plays: 1, nameCounts, mbidCounts });
+        artistAgg.set(artistKey, { plays: 1 });
       }
     }
 
@@ -860,11 +850,12 @@ export function buildDailyDetail(
       };
     }
     if (bestArtist) {
+      const reg = artistRegistry.get(bestArtist.key);
       day.topArtist = {
-        artistName: pickMostFrequentString(bestArtist.agg.nameCounts, bestArtist.key),
+        artistName: reg?.name ?? bestArtist.key,
         plays: bestArtist.agg.plays,
         artistImageUrl: null,
-        artistMbid: pickMostFrequentString(bestArtist.agg.mbidCounts, "") || null,
+        artistMbid: reg?.mbid ?? null,
       };
     }
     detail[date] = day;
