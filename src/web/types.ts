@@ -86,6 +86,7 @@ export interface DayDetail {
     artistName: string;
     plays: number;
     artistImageUrl: string | null;
+    artistMbid?: string | null;
   };
 }
 

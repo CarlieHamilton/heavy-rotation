@@ -154,6 +154,7 @@ export type BuildChartsInput = {
   album_name: string | null;
   release_mbid: string | null;
   track_mbid: string | null;
+  artist_mbid?: string | null;
 }[];
 
 export function aggregateChartData(
@@ -714,6 +715,7 @@ export function buildDailyDetail(
   type ArtistAgg = {
     plays: number;
     nameCounts: Map<string, number>;
+    mbidCounts: Map<string, number>;
   };
 
   const detail: DailyDetailData = {};
@@ -768,10 +770,15 @@ export function buildDailyDetail(
       if (artistBucket) {
         artistBucket.plays++;
         artistBucket.nameCounts.set(row.artist_name, (artistBucket.nameCounts.get(row.artist_name) ?? 0) + 1);
+        if (row.artist_mbid) {
+          artistBucket.mbidCounts.set(row.artist_mbid, (artistBucket.mbidCounts.get(row.artist_mbid) ?? 0) + 1);
+        }
       } else {
         const nameCounts = new Map<string, number>();
         nameCounts.set(row.artist_name, 1);
-        artistAgg.set(artistKey, { plays: 1, nameCounts });
+        const mbidCounts = new Map<string, number>();
+        if (row.artist_mbid) mbidCounts.set(row.artist_mbid, 1);
+        artistAgg.set(artistKey, { plays: 1, nameCounts, mbidCounts });
       }
     }
 
@@ -820,6 +827,7 @@ export function buildDailyDetail(
         artistName: pickMostFrequentString(bestArtist.agg.nameCounts, bestArtist.key),
         plays: bestArtist.agg.plays,
         artistImageUrl: null,
+        artistMbid: pickMostFrequentString(bestArtist.agg.mbidCounts, "") || null,
       };
     }
     detail[date] = day;
