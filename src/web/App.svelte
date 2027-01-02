@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import Beatmap from "./components/Beatmap.svelte";
   import Topspin from "./components/Topspin.svelte";
-  import type { DailyData, ChartsData, ActiveTab, LongevityData, ArtistsData } from "./types.js";
+  import type { DailyData, ChartsData, ActiveTab, LongevityData, ArtistsData, DailyDetailData } from "./types.js";
   import { artistRouteHash, parseArtistKeyFromHash } from "./lib/format.js";
 
   let tab = $state<ActiveTab>("beatmap");
@@ -11,6 +11,7 @@
   let charts = $state<ChartsData | null>(null);
   let longevity = $state<LongevityData | null>(null);
   let artists = $state<ArtistsData | null>(null);
+  let dayDetail = $state<DailyDetailData>({});
   let selectedArtistKey = $state<string | null>(null);
   let loading = $state(true);
   let error = $state<string | null>(null);
@@ -43,6 +44,13 @@
       charts = await chartsRes.json();
       longevity = await longevityRes.json();
       if (artistsRes.ok) artists = await artistsRes.json();
+      // daily-detail.json is optional; degrade to {} so the tooltip stays plays-only.
+      try {
+        const detailRes = await fetch(`${import.meta.env.BASE_URL}data/daily-detail.json`);
+        dayDetail = detailRes.ok ? await detailRes.json() : {};
+      } catch {
+        dayDetail = {};
+      }
     } catch (err) {
       error = err instanceof Error ? err.message : "Unknown error";
     } finally {
@@ -105,7 +113,7 @@
       </div>
     {:else}
       {#if tab === "beatmap"}
-        <Beatmap data={daily!} />
+        <Beatmap data={daily!} dayDetail={dayDetail} />
       {:else}
         <Topspin
           data={charts!}

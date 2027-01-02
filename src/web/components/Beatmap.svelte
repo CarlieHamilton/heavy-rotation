@@ -1,9 +1,17 @@
 <script lang="ts">
   import { buildYearGrid, type GridCell } from "../lib/beatmap.js";
-  import type { DailyData } from "../types.js";
+  import type { DailyData, DailyDetailData } from "../types.js";
+  import CoverArt from "./CoverArt.svelte";
+  import TrackMeta from "./TrackMeta.svelte";
   import { formatDate } from "../lib/format.js";
 
-  let { data }: { data: DailyData } = $props();
+  let {
+    data,
+    dayDetail,
+  }: {
+    data: DailyData;
+    dayDetail: DailyDetailData;
+  } = $props();
 
   const years = $derived(Object.keys(data).sort((a, b) => b.localeCompare(a)));
   let selectedYear = $state<string>("");
@@ -23,11 +31,24 @@
 
   const dayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-  let tooltip = $state<{ date: string; count: number } | null>(null);
+  type TooltipData = {
+  date: string;
+  count: number;
+  topTrack?: DailyDetailData[string]["topTrack"];
+  topArtist?: DailyDetailData[string]["topArtist"];
+} | null;
+
+  let tooltip = $state<TooltipData>(null);
 
   function showTooltip(cell: GridCell) {
     if (cell.inYear && cell.date) {
-      tooltip = { date: cell.date, count: cell.count };
+      const detail = dayDetail[cell.date];
+      tooltip = {
+        date: cell.date,
+        count: cell.count,
+        topTrack: detail?.topTrack,
+        topArtist: detail?.topArtist,
+      };
     } else {
       tooltip = null;
     }
@@ -162,9 +183,49 @@
 
       <div class="mt-2 min-h-[72px] p-3 bg-zinc-800 border border-zinc-700 rounded-lg text-sm">
         {#if tooltip}
-          <div class="text-zinc-100 font-medium">{formatDate(tooltip.date)}</div>
-          <div class="text-zinc-400 text-xs">
-            {tooltip.count} play{tooltip.count === 1 ? "" : "s"}
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <div class="text-zinc-100 font-medium">{formatDate(tooltip.date)}</div>
+              <div class="text-zinc-400 text-xs">
+                {tooltip.count} play{tooltip.count === 1 ? "" : "s"}
+              </div>
+            </div>
+            {#if tooltip.topTrack}
+              <div>
+                <div class="flex gap-3">
+                  <CoverArt
+                    coverUrl={tooltip.topTrack.coverUrl}
+                    alt={tooltip.topTrack.trackName}
+                  />
+                  <div class="min-w-0 flex-1">
+                    <TrackMeta
+                      trackName={tooltip.topTrack.trackName}
+                      artistName={tooltip.topTrack.artistName}
+                      albumName={tooltip.topTrack.albumName}
+                    />
+                    <div class="text-xs font-mono tabular-nums text-zinc-400 mt-1">
+                      {tooltip.topTrack.plays} play{tooltip.topTrack.plays === 1 ? "" : "s"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            {/if}
+            {#if tooltip.topArtist}
+              <div>
+                <div class="flex gap-3">
+                  <CoverArt
+                    coverUrl={tooltip.topArtist.artistImageUrl}
+                    alt={tooltip.topArtist.artistName}
+                  />
+                  <div class="min-w-0 flex-1">
+                    <div class="text-zinc-100 font-medium">{tooltip.topArtist.artistName}</div>
+                    <div class="text-xs font-mono tabular-nums text-zinc-400 mt-1">
+                      {tooltip.topArtist.plays} play{tooltip.topArtist.plays === 1 ? "" : "s"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            {/if}
           </div>
         {:else}
           <div class="text-zinc-500 text-xs">Hover a day to see its play count</div>
