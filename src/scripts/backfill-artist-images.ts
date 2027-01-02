@@ -1,11 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadCache, saveCache, type CoverCache } from "./covers.js";
-import { resolveArtistImages } from "./generate.js";
+import { resolveArtistImagesFanart } from "./generate.js";
 import type { DailyDetailData } from "../web/types.js";
 
 const DETAIL_PATH = join(process.cwd(), "public", "data", "daily-detail.json");
-const ARTIST_CACHE_PREFIX = "itunes:artist:";
+const FANART_CACHE_PREFIX = "fanart:artist:";
 
 interface Args {
   dryRun: boolean;
@@ -16,7 +16,7 @@ interface Args {
 
 function parseArgs(): Args {
   const args = process.argv.slice(2);
-const valueOf = (flag: string): string | undefined => {
+  const valueOf = (flag: string): string | undefined => {
     const inline = args.find((a) => a.startsWith(`${flag}=`));
     if (inline) return inline.slice(flag.length + 1);
     const idx = args.indexOf(flag);
@@ -35,10 +35,16 @@ const valueOf = (flag: string): string | undefined => {
   };
 }
 
+interface PendingArtist {
+  mbid: string;
+  name: string;
+}
+
 interface PendingResult {
-  pending: Map<string, string>;
+  pending: Map<string, PendingArtist>;
   settledNulls: number;
   nullArtists: number;
+  noMbid: number;
 }
 
 function collectPending(
@@ -46,26 +52,30 @@ function collectPending(
   cache: CoverCache,
   retryNulls: boolean,
 ): PendingResult {
-  const pending = new Map<string, string>();
+  const pending = new Map<string, PendingArtist>();
   let settledNulls = 0;
   let nullArtists = 0;
+  let noMbid = 0;
 
   for (const day of Object.values(detail)) {
     const artist = day.topArtist;
     if (!artist || artist.artistImageUrl !== null) continue;
     nullArtists++;
 
-    const key = artist.artistName.toLowerCase();
-    const cached = cache[`${ARTIST_CACHE_PREFIX}${key}`];
+    const mbid = artist.artistMbid;
+    if (!mbid) { noMbid++; continue; }
+
+    const cacheKey = `${FANART_CACHE_PREFIX}${mbid}`;
+    const cached = cache[cacheKey];
     if (cached && cached.url === null) {
       settledNulls++;
-      if (retryNulls) pending.set(key, artist.artistName);
+      if (retryNulls) pending.set(mbid, { mbid, name: artist.artistName });
     } else if (!cached) {
-      pending.set(key, artist.artistName);
+      pending.set(mbid, { mbid, name: artist.artistName });
     }
   }
 
-  return { pending, settledNulls, nullArtists };
+  return { pending, settledNulls, nullArtists, noMbid };
 }
 
 async function main(): Promise<void> {
@@ -78,9 +88,9 @@ async function main(): Promise<void> {
 
   const detail = JSON.parse(readFileSync(DETAIL_PATH, "utf8")) as DailyDetailData;
   const cache = loadCache();
-  const { pending, settledNulls, nullArtists } = collectPending(detail, cache, retryNulls);
+  const { pending, settledNulls, nullArtists, noMbid } = collectPending(detail, cache, retryNulls);
 
-  console.log(`[backfill] top artists with null image: ${nullArtists}`);
+  console.log(`[backfill] top artists with null image: ${nullArtists} (${noMbid} without MBID, skipped)`);
   console.log(
     `[backfill] pending (not in cache): ${pending.size}${retryNulls ? " (includes cached nulls via --retry-nulls)" : ""}`,
   );
@@ -95,27 +105,28 @@ async function main(): Promise<void> {
     return;
   }
 
-  const keys = Array.from(pending.keys());
+  const entries = Array.from(pending.values());
   const size = Math.max(1, Math.floor(chunkSize));
-  const chunks = Math.ceil(keys.length / size);
+  const totalChunks = Math.ceil(entries.length / size);
+  const runCount = Math.min(totalChunks, maxChunks);
+  const runLimit = runCount * size;
   let done = 0;
   let withImage = 0;
   let stillNull = 0;
 
-  for (let i = 0; i < keys.length; i += size) {
-    const chunkKeys = keys.slice(i, i + size);
-    const names = chunkKeys.map((k) => pending.get(k)!);
+  for (let i = 0; i < runLimit; i += size) {
+    const chunk = entries.slice(i, i + size);
     console.log(
-      `[backfill] chunk ${i / size + 1}/${chunks} (${chunkKeys.length} artist${chunkKeys.length === 1 ? "" : "s"})`,
+      `[backfill] chunk ${i / size + 1}/${runCount} (${chunk.length} artist${chunk.length === 1 ? "" : "s"})`,
     );
-    const results = await resolveArtistImages(names, cache);
+    const results = await resolveArtistImagesFanart(chunk, cache);
     saveCache(cache);
-    for (const res of results.values()) {
-      if (res.url) withImage++;
+    for (const url of results.values()) {
+      if (url) withImage++;
       else stillNull++;
     }
-    done += chunkKeys.length;
-    console.log(`[backfill] progress: ${done}/${keys.length} (with image: ${withImage}, still null: ${stillNull})`);
+    done += chunk.length;
+    console.log(`[backfill] progress: ${done}/${entries.length} (with image: ${withImage}, still null: ${stillNull})`);
   }
 
   const remaining = collectPending(detail, loadCache(), retryNulls).pending.size;
