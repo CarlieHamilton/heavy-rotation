@@ -136,6 +136,8 @@ export type ArtistTopTrack = {
 export type ArtistEntry = {
   artistKey: string;
   artistName: string;
+  artistMbid: string | null;
+  artistImageUrl: string | null;
   totalPlays: number;
   plays52weeks: number;
   tracks: ArtistTopTrack[];
@@ -548,6 +550,52 @@ function buildArtistTopTracks(
   return top;
 }
 
+export type ArtistRegistryEntry = {
+  name: string;
+  mbid: string | null;
+};
+
+/**
+ * Computes canonical display name and most-frequent MusicBrainz ID per
+ * lowercased artist name across all listen rows.
+ */
+export function buildArtistRegistry(
+  rows: BuildChartsInput,
+): Map<string, ArtistRegistryEntry> {
+  const byKey = new Map<
+    string,
+    { nameCounts: Map<string, number>; mbidCounts: Map<string, number> }
+  >();
+
+  for (const row of rows) {
+    const artistKey = row.artist_name.toLowerCase();
+    let bucket = byKey.get(artistKey);
+    if (!bucket) {
+      bucket = { nameCounts: new Map(), mbidCounts: new Map() };
+      byKey.set(artistKey, bucket);
+    }
+    bucket.nameCounts.set(
+      row.artist_name,
+      (bucket.nameCounts.get(row.artist_name) ?? 0) + 1,
+    );
+    if (row.artist_mbid) {
+      bucket.mbidCounts.set(
+        row.artist_mbid,
+        (bucket.mbidCounts.get(row.artist_mbid) ?? 0) + 1,
+      );
+    }
+  }
+
+  const registry = new Map<string, ArtistRegistryEntry>();
+  for (const [artistKey, bucket] of byKey) {
+    registry.set(artistKey, {
+      name: pickMostFrequentString(bucket.nameCounts, artistKey),
+      mbid: pickMostFrequentString(bucket.mbidCounts, "") || null,
+    });
+  }
+  return registry;
+}
+
 export function buildArtists(
   rows: BuildChartsInput,
   opts: { artistKeys?: Set<string> } = {},
@@ -594,6 +642,8 @@ export function buildArtists(
     artists[artistKey] = {
       artistKey,
       artistName: displayArtistName,
+      artistMbid: null,
+      artistImageUrl: null,
       totalPlays: artistRows.length,
       plays52weeks: artistRows52.length,
       tracks: buildArtistTopTracks(artistRows, displayArtistName),
